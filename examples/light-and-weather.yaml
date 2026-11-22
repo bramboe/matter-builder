@@ -1,0 +1,11 @@
+# Summary: Measure light in lux, temperature, humidity and air pressure on one I2C bus pair each.
+# Setup: Connect a BH1750 to SDA GPIO 6 and SCL GPIO 7, and a BME280 (or BMP280) to SDA GPIO 4 and SCL GPIO 5.
+# Setup: Power both from 3.3 V. Readings arrive after a few seconds (light) and half a minute (weather).
+device:
+  name: Light and weather
+  app: generic
+  board: esp32-c6
+
+connections:
+  - { slot: 0, type: bh1750, pin: 6, pin2: 7, name: Daylight }
+  - { slot: 1, type: bme280, pin: 4, pin2: 5, name: Weather }

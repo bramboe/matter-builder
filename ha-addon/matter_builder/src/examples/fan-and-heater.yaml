@@ -1,0 +1,12 @@
+# Summary: A room thermostat for an electric heater, with a PWM fan to spread the heat.
+# Setup: Connect an SHT4x to SDA GPIO 6 and SCL GPIO 7, the heater relay to GPIO 4 and a 4-pin fan's PWM wire to GPIO 5.
+# Setup: The thermostat follows connection 0's temperature; it switches off when no reading came for 15 minutes.
+device:
+  name: Fan and heater
+  app: generic
+  board: esp32-c6
+
+connections:
+  - { slot: 0, type: sht4x, pin: 6, scl: 7, name: Room climate }
+  - { slot: 1, type: thermostat, pin: 4, number: 0, number2: 5, name: Heater }
+  - { slot: 2, type: fan_speed, pin: 5, name: Fan }

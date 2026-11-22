@@ -276,6 +276,11 @@ ViewerReply viewer_reply(const std::vector<std::string>& args) {
         (args[3] == "on" || args[3] == "off")) {
         return ViewerReply::text;
     }
+    // A blind and a thermostat's temperature (generic firmware): using them, as a switch is
+    if (args.size() == 3 && (command == "cover" || command == "setpoint") &&
+        args[1].size() == 1 && args[1][0] >= '0' && args[1][0] <= '7') {
+        return ViewerReply::text;
+    }
     if (args.size() < 2 || (args[1] != "0" && args[1] != "1")) return ViewerReply::forbidden;
     if ((args.size() == 2 && command == "stop") ||
         (args.size() == 3 && command == "light" && (args[2] == "on" || args[2] == "off")) ||

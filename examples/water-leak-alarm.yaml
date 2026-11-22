@@ -1,0 +1,17 @@
+# Summary: Detect a water leak under the washing machine and close the water valve on the device itself.
+# Setup: Connect a leak probe (or a leak module's digital output) between GPIO 5 and GND.
+# Setup: Connect a relay for a normally closed water valve (open while powered) to GPIO 4. A rule closes it on a leak, without a controller.
+device:
+  name: Water leak alarm
+  app: generic
+  board: esp32-c6
+
+connections:
+  - { slot: 0, type: water_leak, pin: 5, name: Leak under washer }
+  - { slot: 1, type: relay, pin: 4, power: on, name: Water supply }
+
+rules:
+  - name: Leak closes the water
+    when: { active: 0 }
+    do:
+      - off: 1

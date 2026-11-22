@@ -10,6 +10,7 @@
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "driver/ledc.h"
+#include "esp_adc/adc_oneshot.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -198,7 +199,7 @@ bool safe_pin(int pin) {
 
 // Component types: a type id from the name, so stored connections keep
 // their type when other components come or go
-constexpr int MAX_DRIVERS = 16;
+constexpr int MAX_DRIVERS = 32;
 Driver drivers[MAX_DRIVERS];
 uint8_t driver_ids[MAX_DRIVERS];
 int driver_count = 0;
@@ -233,7 +234,8 @@ int pin_count(Type type) {
 
 bool is_output(Type type) {
     if (const Driver* d = driver_of(type)) {
-        return d->matter == Matter::on_off || d->matter == Matter::dimmable || d->matter == Matter::color;
+        return d->matter == Matter::on_off || d->matter == Matter::dimmable || d->matter == Matter::color ||
+               d->matter == Matter::fan || d->matter == Matter::valve;
     }
     return type == Type::relay || type == Type::led;
 }
@@ -252,7 +254,8 @@ const char* POWER_NAMES[] = {"off", "on", "last", "toggle"};
 constexpr uint8_t POWER_OFF = 0, POWER_ON = 1, POWER_LAST = 2, POWER_TOGGLE = 3;
 bool can_control(Type type) {
     if (const Driver* d = driver_of(type)) {
-        return d->matter == Matter::button || d->matter == Matter::contact || d->matter == Matter::occupancy;
+        return d->matter == Matter::button || d->matter == Matter::contact || d->matter == Matter::occupancy ||
+               d->matter == Matter::leak || d->matter == Matter::rain || d->matter == Matter::freeze;
     }
     return is_input(type) || type == Type::ble_presence;
 }
@@ -536,6 +539,9 @@ std::string slot_json(const Slot& s, int i, bool with_state) {
     if (const Driver* d = driver_of(s.type); d != nullptr && d->number_label) {
         out += ",\"number\":" + std::to_string(number_of(s));
     }
+    if (const Driver* d = driver_of(s.type); d != nullptr && d->number2_label) {
+        out += ",\"number2\":" + std::to_string(number2_of(s));
+    }
     if (is_output(s.type)) {
         out += std::string(",\"power\":\"") + POWER_NAMES[power_of(s)] + "\",\"off_after\":" +
                std::to_string(off_after_of(s));
@@ -559,6 +565,19 @@ std::string slot_json(const Slot& s, int i, bool with_state) {
             } else if (d->matter == Matter::electrical) {
                 if (l.measurement[0] >= 0) out += ",\"power_mw\":" + std::to_string(l.measurement[0]);
                 if (l.measurement[1] >= 0) out += ",\"energy_mwh\":" + std::to_string(l.measurement[1]);
+            } else if (d->matter == Matter::light && l.measurement[0] >= 0) {
+                out += ",\"lux\":" + std::to_string(l.measurement[0]);
+            } else if (d->matter == Matter::weather && l.measurement[0] >= 0) {
+                out += ",\"pressure\":" + std::to_string(l.measurement[0] / 10.0);  // hPa
+            } else if (d->matter == Matter::soil && l.measurement[0] >= 0) {
+                out += ",\"soil\":" + std::to_string(l.measurement[0]);  // %
+            } else if (d->matter == Matter::cover && l.measurement[0] >= 0) {
+                // How far it is open (0-100), and which way it moves (-1 opening, 1 closing)
+                out += ",\"open\":" + std::to_string(l.measurement[0]) + ",\"moving\":" + std::to_string(l.measurement[1]);
+            } else if (d->matter == Matter::thermostat) {
+                // The temperature it heats to (centi °C) and whether it heats now (on)
+                if (l.measurement[0] >= 0) out += ",\"setpoint\":" + std::to_string(l.measurement[0] / 100.0);
+                if (l.measurement[1] >= 0) out += ",\"mode\":\"" + std::string(l.measurement[1] ? "heat" : "off") + "\"";
             }
         }
         if (is_ble(s.type) && l.seen_us > 0) {
@@ -657,6 +676,13 @@ std::string set_component(const std::vector<std::string>& args, int index, Type 
         if (pins[p] < 0) return "not a usable pin\n";
     }
     if (d->pins == 2 && pins[0] == pins[1]) return "two different pins\n";
+    if (d->analog && d->pins > 0) {
+        adc_unit_t unit;
+        adc_channel_t channel;
+        if (adc_oneshot_io_to_channel(pins[0], &unit, &channel) != ESP_OK || unit != ADC_UNIT_1) {
+            return "not an analog pin (ADC1) on this chip\n";
+        }
+    }
     Slot s = {};
     s.type = type;
     s.pin = static_cast<uint8_t>(pins[0]);
@@ -666,6 +692,12 @@ std::string set_component(const std::vector<std::string>& args, int index, Type 
         if (value < 0 || value > 65535) return "number 0-65535\n";
         s.data[0] = value & 0xFF;
         s.data[1] = value >> 8;
+    }
+    if (d->number2_label && next < args.size() && args[next].rfind("n2=", 0) == 0) {
+        const long value = std::strtol(args[next++].c_str() + 3, nullptr, 10);
+        if (value < 0 || value > 65535) return "number 0-65535\n";
+        s.data[2] = value & 0xFF;
+        s.data[3] = value >> 8;
     }
     if (std::string why = parse_options(args, next, s, index); !why.empty()) return why;
     std::string label;
@@ -839,6 +871,7 @@ void register_driver(const Driver& driver) {
 
 void report_input(int slot, bool active) {
     if (slot < 0 || slot >= SLOTS || live[slot].active == active) return;
+    if (esp_timer_get_time() < live[slot].simulated_until) return;  // io simulate holds it for a minute
     live[slot].active = active;
     emit_input(slot, active);
     act(slot, active ? 1 : 0);
@@ -892,6 +925,29 @@ Type type_named(const char* name) {
 }
 
 uint16_t number_of(const Slot& s) { return static_cast<uint16_t>(s.data[0] | (s.data[1] << 8)); }
+uint16_t number2_of(const Slot& s) { return static_cast<uint16_t>(s.data[2] | (s.data[3] << 8)); }
+
+int kind_of(Type type) {
+    const Driver* d = driver_of(type);
+    return d != nullptr ? static_cast<int>(d->matter) : -1;
+}
+
+void move(int index, int direction) {
+    if (index < 0 || index >= SLOTS) return;
+    const Driver* d = driver_of(running[index].type);
+    if (d == nullptr || d->matter != Matter::cover || d->move == nullptr) return;
+    live[index].on = direction != 0;
+    d->move(index, running[index], direction);
+}
+
+void set_heating(int index, bool on) {
+    if (index < 0 || index >= SLOTS) return;
+    const Driver* d = driver_of(running[index].type);
+    if (d == nullptr || d->matter != Matter::thermostat || d->output == nullptr) return;
+    if (live[index].on != on) ESP_LOGI(TAG, "Connection %d: heating %s", index, on ? "on" : "off");
+    live[index].on = on;
+    d->output(index, running[index], on, 254);
+}
 
 int matter_of(int index) {
     const Type type = running[index].type;
@@ -1124,6 +1180,9 @@ bool output_on(int index) { return index >= 0 && index < SLOTS && is_output(runn
 
 void stop_outputs() {
     for (int i = 0; i < SLOTS; ++i) {
+        // A blind stops and a heater goes off too
+        move(i, 0);
+        set_heating(i, false);
         if (is_output(running[i].type)) {
             live[i].on = false;
             // A component's output too (an LED strip goes dark before a restart)
@@ -1310,10 +1369,14 @@ std::string state_json() {
     out += "],\"drivers\":[";
     for (int i = 0; i < driver_count; ++i) {
         const Driver& d = drivers[i];
-        static const char* MATTER[] = {"on_off", "dimmable", "button", "contact", "occupancy", "climate", "color", "air_quality", "electrical"};
+        static const char* MATTER[] = {"on_off", "dimmable", "button", "contact", "occupancy", "climate", "color",
+                                       "air_quality", "electrical", "leak", "rain", "freeze", "light", "weather",
+                                       "soil", "cover", "fan", "valve", "thermostat"};
         out += (i ? ",{" : "{") + std::string("\"type\":") + json_text(d.type) + ",\"title\":" + json_text(d.title) +
                ",\"matter\":\"" + MATTER[static_cast<int>(d.matter)] + "\",\"pins\":" + std::to_string(d.pins) +
-               ",\"number\":" + (d.number_label ? json_text(d.number_label) : std::string("null")) + "}";
+               ",\"number\":" + (d.number_label ? json_text(d.number_label) : std::string("null")) +
+               (d.number2_label ? ",\"number2\":" + json_text(d.number2_label) : std::string()) +
+               (d.analog ? ",\"analog\":true" : "") + "}";
     }
     out += "],\"groups\":[";
     for (int g = 0; g < GROUPS; ++g) out += (g ? "," : "") + json_text(group_names[g]);

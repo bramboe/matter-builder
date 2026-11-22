@@ -27,8 +27,16 @@ constexpr uint8_t IR_NEC = 1;
 
 // What a connection of this type is in Matter (and so in Home Assistant).
 // color: an Extended Color Light (on/off, level, hue and saturation, xy and
-// color temperature), e.g. an addressable LED strip
-enum class Matter : uint8_t { on_off, dimmable, button, contact, occupancy, climate, color, air_quality, electrical };
+// color temperature), e.g. an addressable LED strip.
+// leak, rain, freeze: an input shown as a water leak, rain or freeze detector
+// (report_input). light: illuminance in lux, weather: temperature, humidity
+// and air pressure, soil: soil moisture in % (report_measurement, channel 0:
+// lux, tenths of a hPa, %). cover: a blind or curtain on two outputs (move).
+// fan: on/off and speed (output, level 1-254 is the speed). valve: a water
+// valve (output). thermostat: a heater output switched by the device itself
+// from another connection's temperature (output).
+enum class Matter : uint8_t { on_off, dimmable, button, contact, occupancy, climate, color, air_quality, electrical,
+                              leak, rain, freeze, light, weather, soil, cover, fan, valve, thermostat };
 
 // The colour a controller set, as Matter keeps it: the mode says which of the
 // values counts (the others are what they were before)
@@ -51,6 +59,10 @@ struct Driver {
     void (*poll)(int slot, const Slot& s, int64_t now_us);            // every 20 ms, or nullptr
     void (*output)(int slot, const Slot& s, bool on, uint8_t level);  // on_off, dimmable and color
     void (*color)(int slot, const Slot& s, const Color& c);           // color only, or nullptr
+    // From here on optional (older components leave them out)
+    void (*move)(int slot, const Slot& s, int direction);  // cover: -1 opens (up), 1 closes (down), 0 stops
+    const char* number2_label;  // a second setting (0-65535) in data[2..3], or nullptr
+    bool analog;                // the pin is read as an analog input (ADC1 pins only)
 };
 
 void register_driver(const Driver& driver);
@@ -63,5 +75,6 @@ void report_measurement(int slot, unsigned channel, int64_t value);
 void report_output(int slot, bool on);            // an output that changed by itself
 
 uint16_t number_of(const Slot& s);                // the setting
+uint16_t number2_of(const Slot& s);               // the second setting
 
 }  // namespace io

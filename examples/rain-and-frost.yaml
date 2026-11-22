@@ -1,0 +1,11 @@
+# Summary: Report rain and frost from the garden, for automations that close awnings or protect pipes.
+# Setup: Connect a rain module's digital output (DO) to GPIO 5 and a frost thermostat between GPIO 6 and GND.
+# Setup: Turn the rain module's potentiometer until its LED goes on with a few drops of water.
+device:
+  name: Rain and frost
+  app: generic
+  board: esp32-c6
+
+connections:
+  - { slot: 0, type: rain_sensor, pin: 5, name: Rain }
+  - { slot: 1, type: freeze_alarm, pin: 6, name: Frost }

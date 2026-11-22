@@ -1,0 +1,10 @@
+# Summary: Move a roller blind or curtain to any position, timed from its travel time.
+# Setup: Connect the up relay to GPIO 4 and the down relay to GPIO 5. Never wire both directions to one relay.
+# Setup: Time a full run from closed to open and set it as the travel time (seconds).
+device:
+  name: Roller blind
+  app: generic
+  board: esp32-c6
+
+connections:
+  - { slot: 0, type: cover, pin: 4, pin2: 5, number: 25, name: Living room blind }

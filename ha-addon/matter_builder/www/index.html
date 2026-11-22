@@ -950,6 +950,7 @@ const TEXT = {
   settingsRange: (k, a, b) => `${k}: a whole number from ${a} to ${b}`, settingsChoice: (k, c) => `${k}: one of ${c.join(', ')}`,
   recipeSetup: 'Wiring and setup',
   recipeMeasurementsFirmware: 'Requires generic firmware 0.1.31 or later.',
+  recipeExtraTypesFirmware: 'Requires generic firmware 0.1.38 or later.',
   wConfigure: 'Configure the device', configureHelp: 'Its name and what is connected. Wi-Fi, Thread and passwords are set on the device itself.',
   octoCommands: 'Bluetooth commands',
   octoCommandsHelp: 'This is the command set for the selected installer. Set bed addresses and PINs on the linked bridge after installation.',
@@ -1659,15 +1660,21 @@ const TYPE_ICON = {
 };
 // The built-in Bluetooth command is available in recipes before a device supplies its driver list.
 const BLE_COMMAND_DRIVER = {type: 'ble_command', title: 'Bluetooth command', pins: 0, matter: 'on_off', number: 'Command (1–8)'};
+// The firmware's own types from generic 0.1.38 (tools/mb_generate.py EXTRA_DRIVERS): a new
+// configuration may use them before any device lists them
+const FIRMWARE_DRIVERS = [{"type": "water_leak", "title": "Water leak sensor", "matter": "leak", "pins": 1, "number": null, "description": "A probe or leak module that pulls the pin to ground when wet. Shown as a water leak detector."}, {"type": "rain_sensor", "title": "Rain sensor", "matter": "rain", "pins": 1, "number": null, "description": "A rain module's digital output (low when wet). Shown as a rain sensor."}, {"type": "freeze_alarm", "title": "Freeze alarm", "matter": "freeze", "pins": 1, "number": null, "description": "A frost thermostat or switch that closes to ground when cold. Shown as a water freeze detector."}, {"type": "bh1750", "title": "Light sensor (BH1750)", "matter": "light", "pins": 2, "number": null, "description": "I2C light sensor in lux. Pin is SDA and pin2 is SCL."}, {"type": "bme280", "title": "Weather sensor (BME280)", "matter": "weather", "pins": 2, "number": null, "description": "I2C temperature, humidity and air pressure (a BMP280 without humidity). Pin is SDA and pin2 is SCL."}, {"type": "soil_moisture", "title": "Soil moisture sensor", "matter": "soil", "pins": 1, "number": "Reading when dry", "number2": "Reading in water", "analog": true, "description": "A capacitive soil sensor on an analog (ADC1) pin. Defaults 2800 dry and 1200 in water."}, {"type": "cover", "title": "Blind or curtain", "matter": "cover", "pins": 2, "number": "Travel time (s)", "description": "A blind or curtain motor on two relays: pin opens (up), pin2 closes (down). Default travel time 20 s."}, {"type": "fan", "title": "Fan", "matter": "fan", "pins": 1, "number": null, "description": "A fan on a relay, on or off."}, {"type": "fan_speed", "title": "Fan with speed (PWM)", "matter": "fan", "pins": 1, "number": null, "description": "A fan's speed by 25 kHz PWM (a 4-pin PC fan, or a MOSFET)."}, {"type": "valve", "title": "Water valve", "matter": "valve", "pins": 1, "number": null, "description": "A water valve on a relay. Off after closes it by itself."}, {"type": "thermostat", "title": "Thermostat (heating)", "matter": "thermostat", "pins": 1, "number": "Temperature from connection", "number2": "Margin (0.1 °C)", "description": "A heater relay the device switches from another connection's temperature. Margin default 0.5 °C."}];
 const connectionDriver = (type, drivers) => drivers.find(d => d.type === type) ||
-  (type === BLE_COMMAND_DRIVER.type ? BLE_COMMAND_DRIVER : null);
-const MATTER_ICON = {on_off: 'relay', dimmable: 'led', color: 'led', button: 'button', contact: 'contact', occupancy: 'motion', climate: 'sht4x'};
+  (type === BLE_COMMAND_DRIVER.type ? BLE_COMMAND_DRIVER : null) || FIRMWARE_DRIVERS.find(d => d.type === type) || null;
+const MATTER_ICON = {on_off: 'relay', dimmable: 'led', color: 'led', button: 'button', contact: 'contact', occupancy: 'motion', climate: 'sht4x',
+  weather: 'sht4x', thermostat: 'sht4x', fan: 'relay', valve: 'relay', cover: 'contact', leak: 'contact', rain: 'contact', freeze: 'contact',
+  light: 'led', soil: 'sht4x'};
 const typeIcon = (type, driver) => type === 'ble_command' ? icon('bluetooth') : `<svg viewBox="0 0 24 24"><path d="${TYPE_ICON[type] || (driver && TYPE_ICON[MATTER_ICON[driver.matter]]) || ICON.chip}"/></svg>`;
 const isOutputType = type => type === 'relay' || type === 'led';
 // The on-device options (power-on, off after, what an input switches): built-in
 // types here, component types by what they are in Matter
-const optOutput = (type, d) => isOutputType(type) || (d && ['on_off', 'dimmable', 'color'].includes(d.matter));
-const optControl = (type, d) => ['button', 'contact', 'motion', 'ble_presence'].includes(type) || (d && ['button', 'contact', 'occupancy'].includes(d.matter));
+const optOutput = (type, d) => isOutputType(type) || (d && ['on_off', 'dimmable', 'color', 'fan', 'valve'].includes(d.matter));
+const optControl = (type, d) => ['button', 'contact', 'motion', 'ble_presence'].includes(type) ||
+  (d && ['button', 'contact', 'occupancy', 'leak', 'rain', 'freeze'].includes(d.matter));
 const ROW_OPTIONS = {power: 'off', off_after: 0, controls: null, group: ''};
 const EDITORS = {};
 const defaultEditorMode = () => state?.settings?.editor_mode === 'yaml' ? 'yaml' : 'visual';
@@ -1688,8 +1695,8 @@ const minuteOf = text => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(text).tri
 function roleOf(r, d) {
   if (optOutput(r.type, d) || r.type === 'ir_send') return 'output';
   if (r.type === 'button' || r.type === 'ir_receive' || (d && d.matter === 'button')) return 'button';
-  if (['contact', 'motion', 'ble_presence'].includes(r.type) || (d && ['contact', 'occupancy'].includes(d.matter))) return 'input';
-  if (r.type === 'sht4x' || r.type === 'ble_sensor' || (d && ['climate', 'air_quality'].includes(d.matter))) return 'climate';
+  if (['contact', 'motion', 'ble_presence'].includes(r.type) || (d && ['contact', 'occupancy', 'leak', 'rain', 'freeze'].includes(d.matter))) return 'input';
+  if (r.type === 'sht4x' || r.type === 'ble_sensor' || (d && ['climate', 'air_quality', 'weather'].includes(d.matter))) return 'climate';
   return '';
 }
 const ROLE_OF_KIND = {press: 'button', long: 'button', active: 'input', inactive: 'input', on: 'output', off: 'output',
@@ -1739,6 +1746,27 @@ function rulesYaml(rules) {
   return lines;
 }
 
+// The live state of the types of extra_types.cpp (generic 0.1.38), or null for others
+function extraLiveText(type, l) {
+  const waiting = value => value === undefined ? t('liveWaiting') : null;
+  switch (type) {
+    case 'water_leak': return l.active ? 'Leak' : 'Dry';
+    case 'rain_sensor': return l.active ? 'Raining' : 'Dry';
+    case 'freeze_alarm': return l.active ? 'Freezing' : 'Not freezing';
+    case 'bh1750': return waiting(l.lux) ?? `${l.lux} lx`;
+    case 'bme280': return waiting(l.temperature) ?? [`${l.temperature.toFixed(1)} °C`,
+      l.humidity <= 100 ? `${l.humidity.toFixed(0)} %` : '', l.pressure === undefined ? '' : `${l.pressure.toFixed(1)} hPa`]
+      .filter(Boolean).join(' · ');
+    case 'soil_moisture': return waiting(l.soil) ?? `${l.soil} % moisture`;
+    case 'cover': return waiting(l.open) ?? `${l.open} % open${l.moving < 0 ? ' · opening' : l.moving > 0 ? ' · closing' : ''}`;
+    case 'fan': return l.on ? t('liveOn') : t('liveOff');
+    case 'fan_speed': return l.on ? `${t('liveOn')} · ${Math.round(l.level / 2.54)} %` : t('liveOff');
+    case 'valve': return l.on ? 'Open' : 'Closed';
+    case 'thermostat': return l.mode === 'off' ? 'Off' : `${l.on ? 'Heating' : 'Idle'}${l.setpoint === undefined ? '' : ` · set to ${l.setpoint.toFixed(1)} °C`}`;
+  }
+  return null;
+}
+
 class ConfigEditor {
   constructor(id) {
     this.id = id; this.host = null; this.name = ''; this.rows = []; this.pins = SAFE_PINS;
@@ -1756,7 +1784,13 @@ class ConfigEditor {
   }
   get ref() { return `EDITORS['${this.id}']`; }
   driver(type) { return connectionDriver(type, this.drivers); }
-  types() { return [...TYPES, ...this.drivers.map(d => d.type)]; }
+  // A linked device offers what its firmware has; a new configuration also the firmware's newer types
+  types() {
+    const own = this.drivers.map(d => d.type);
+    const newer = this.id === 'dev' ? [] : FIRMWARE_DRIVERS.map(d => d.type)
+      .filter(x => !own.includes(x) && !(this.board === 'esp32c3' && NOT_ON_C3.includes(x)));
+    return [...TYPES, ...own, ...newer];
+  }
   title(type) { const d = this.driver(type); return d ? d.title : TEXT.types[type] || type; }
   help(type) { const d = this.driver(type); return d ? (d.description || '') : TEXT.typeHelp[type] || ''; }
   pinCount(type) { const d = this.driver(type); return d ? d.pins : isBle(type) ? 0 : type === 'sht4x' ? 2 : 1; }
@@ -2238,7 +2272,9 @@ class ConfigEditor {
   }
   pinKeys(r) { return ['pin', 'pin2'].slice(0, this.pinCount(r.type)); }
   pinRole(r, key) {
-    if (['sht4x', 'scd4x'].includes(r.type)) return key === 'pin' ? 'SDA (data)' : 'SCL (clock)';
+    if (['sht4x', 'scd4x', 'bh1750', 'bme280'].includes(r.type)) return key === 'pin' ? 'SDA (data)' : 'SCL (clock)';
+    if (r.type === 'cover') return key === 'pin' ? 'Up (opens)' : 'Down (closes)';
+    if (r.type === 'soil_moisture') return 'Analog input';
     if (this.pinCount(r.type) === 2) return key === 'pin' ? 'Pin 1' : 'Pin 2';
     const role = roleOf(r, this.driver(r.type));
     if (role === 'output') return 'Output';
@@ -2369,7 +2405,7 @@ class ConfigEditor {
     const slot = [0, 1, 2, 3, 4, 5, 6, 7].find(s => !this.row(s));
     if (slot === undefined) return;
     const pin = this.freePin(slot);
-    const r = {slot, type, pin, pin2: 0, inverted: false, name: '', code: '', mac: '', number: 0, ...ROW_OPTIONS};
+    const r = {slot, type, pin, pin2: 0, inverted: false, name: '', code: '', mac: '', number: 0, number2: 0, ...ROW_OPTIONS};
     this.rows.push(r);
     // A second IR code of the same kind starts on the first one's LED or receiver
     const same = isIr(type) && this.rows.find(x => x.slot !== slot && x.type === type);
@@ -2436,6 +2472,8 @@ class ConfigEditor {
     if (r.type === 'sht4x' || r.type === 'ble_sensor') return l.temperature === undefined ? t('liveWaiting') : `${l.temperature.toFixed(1)} °C · ${l.humidity.toFixed(0)} %`;
     if (r.type === 'ble_presence') return l.active ? t('liveHere') : t('liveAway');
     if (r.type === 'ir_receive' || r.type === 'ir_send') return '';
+    const extra = extraLiveText(r.type, l);
+    if (extra !== null) return extra;
     return l.on ? t('liveOn') : t('liveOff');
   }
 
@@ -2470,6 +2508,7 @@ class ConfigEditor {
           ${isBle(r.type) ? `<label class="field"><span>${t('mac')}</span><input required data-check="mac:${r.slot}" value="${esc(r.mac)}" placeholder="${t('macHint')}" maxlength="17" spellcheck="false" oninput="${ref}.setQuiet(${r.slot}, 'mac', this.value)"></label>`
             : this.pinKeys(r).map(key => this.pinField(r, key)).join('')}
           ${this.driver(r.type) && this.driver(r.type).number ? `<label class="field"><span>${esc(this.driver(r.type).number)}</span><input type="number" min="0" max="65535" value="${r.number || 0}" oninput="${ref}.setQuiet(${r.slot}, 'number', +this.value)"></label>` : ''}
+          ${this.driver(r.type) && this.driver(r.type).number2 ? `<label class="field"><span>${esc(this.driver(r.type).number2)}</span><input type="number" min="0" max="65535" value="${r.number2 || 0}" oninput="${ref}.setQuiet(${r.slot}, 'number2', +this.value)"></label>` : ''}
           ${isIr(r.type) ? `<label class="field"><span>${t('irCode')}</span><input required data-check="code:${r.slot}" value="${esc(r.code)}" placeholder="${t('irCodeHint')}" maxlength="13" spellcheck="false" oninput="${ref}.setQuiet(${r.slot}, 'code', this.value)"></label>` : ''}
           <label class="field"><span>${t('name')}</span><input maxlength="23" value="${esc(r.name)}" placeholder="${esc(this.title(r.type))}" oninput="${ref}.setQuiet(${r.slot}, 'name', this.value)"></label>
           ${optOutput(r.type, this.driver(r.type)) ? `<label class="field"><span>${t('powerOn')}</span><select onchange="${ref}.set(${r.slot}, 'power', this.value)">
@@ -2559,7 +2598,7 @@ class ConfigEditor {
 // added, with its key pinned; a recipe is only connections, no code.
 let catalogData = null, catalogError = null, catalogLoading = false;
 const rowsOf = conns => (conns || []).map(x => ({slot: x.slot, type: x.type, pin: x.pin, pin2: x.scl, inverted: x.inverted, name: x.name,
-  code: x.code || '', mac: x.mac || '', number: x.number || 0, power: x.power || 'off', off_after: x.off_after || 0,
+  code: x.code || '', mac: x.mac || '', number: x.number || 0, number2: x.number2 || 0, power: x.power || 'off', off_after: x.off_after || 0,
   controls: x.controls === undefined ? null : x.controls, group: x.group || ''}));
 
 function localCatalogVariants(app, version) {
@@ -2599,13 +2638,21 @@ const catalogBleRequired = it => (it.requires || []).includes('bluetooth') ||
 
 const measurementRecipe = it => it.kind === 'recipe' &&
   (it.connections || []).some(connection => ['scd4x', 'pulse_meter'].includes(connection.type));
+// A recipe with a type of generic 0.1.38 (leak, blinds, thermostats …)
+const extraTypesRecipe = it => it.kind === 'recipe' &&
+  (it.connections || []).some(connection => FIRMWARE_DRIVERS.some(d => d.type === connection.type));
+// Fan, valve and thermostat do not fit the ESP32-C3's firmware
+const NOT_ON_C3 = ['fan', 'fan_speed', 'valve', 'thermostat'];
 
 function catalogVariants(it) {
   if (it.kind === 'firmware') return it.variants || (it.official ? localCatalogVariants(it.app, it.version) : []);
   if (it.custom_build) return [];
   const generic = catalogItems().find(x => x.official && x.kind === 'firmware' && x.app === 'mb_generic');
   if (measurementRecipe(it) && (!generic || newer('0.1.31', generic.version))) return [];
-  return (generic ? catalogVariants(generic) : []).filter(v => !catalogBleRequired(it) || BOARDS[v.chip]?.bluetooth);
+  if (extraTypesRecipe(it) && (!generic || newer('0.1.38', generic.version))) return [];
+  const c3Less = (it.connections || []).some(connection => NOT_ON_C3.includes(connection.type));
+  return (generic ? catalogVariants(generic) : []).filter(v => (!catalogBleRequired(it) || BOARDS[v.chip]?.bluetooth) &&
+    !(c3Less && v.chip === 'esp32c3'));
 }
 
 function recipeHeader(text) {
@@ -2656,7 +2703,8 @@ function catalogCompatibility(it, variants) {
 }
 
 const catalogBoardNotice = it => `<div class="sub">${t(it.custom_build ? 'catalogCustomBuild'
-  : measurementRecipe(it) ? 'recipeMeasurementsFirmware' : 'catalogBoardsUnknown')}</div>`;
+  : measurementRecipe(it) ? 'recipeMeasurementsFirmware' : extraTypesRecipe(it) ? 'recipeExtraTypesFirmware'
+  : 'catalogBoardsUnknown')}</div>`;
 
 function catalogBoardFacts(it, boards, experimental) {
   if (!boards.length && !experimental.length) return catalogBoardNotice(it);
@@ -2805,6 +2853,8 @@ const officialRecipeCategories = new Map([
   ['mmwave-presence', 'sensors'], ['scd41-air-quality', 'sensors'], ['humidity-fan', 'climate'],
   ['energy-pulse-meter', 'energy'], ['garage-door-pulse', 'access'],
   ['shed', 'outdoors'], ['single-zone-irrigation', 'outdoors'], ['yamaha-receiver-ir', 'audio'],
+  ['water-leak-alarm', 'sensors'], ['light-and-weather', 'sensors'], ['rain-and-frost', 'outdoors'],
+  ['plant-watering', 'outdoors'], ['roller-blind', 'other'], ['fan-and-heater', 'climate'],
 ]);
 
 const bedRecipeFamilies = new Map([
@@ -3198,7 +3248,11 @@ const PARTS = {relay: 'Relay module', led: 'LED or LED driver', button: 'Push bu
   motion: 'PIR motion sensor', sht4x: 'SHT4x temperature and humidity sensor (I²C)', scd4x: 'SCD4x CO₂ sensor (I²C)',
   led_strip: 'Addressable LED strip (WS2812B) with its own 5 V supply', led_strip_rgbw: 'RGBW LED strip (SK6812) with its own 5 V supply',
   ir_send: 'IR LED with a transistor', ir_receive: 'IR receiver (38 kHz)', pulse_meter: 'A pulse output (meter or opener)',
-  ble_sensor: 'Bluetooth thermometer (BTHome, or Xiaomi with pvvx/ATC firmware)', ble_presence: 'Bluetooth tag with a fixed address'};
+  ble_sensor: 'Bluetooth thermometer (BTHome, or Xiaomi with pvvx/ATC firmware)', ble_presence: 'Bluetooth tag with a fixed address',
+  water_leak: 'Water leak probe or module', rain_sensor: 'Rain sensor module (digital output)', freeze_alarm: 'Frost thermostat or switch',
+  bh1750: 'BH1750 light sensor (I²C)', bme280: 'BME280 or BMP280 sensor (I²C)', soil_moisture: 'Capacitive soil moisture sensor (v1.2)',
+  cover: 'Two relays (or a blind motor relay module) for up and down', fan: 'Relay module for the fan',
+  fan_speed: '4-pin PWM fan, or a fan with a MOSFET module', valve: 'Relay and a 12 V or 24 V water valve', thermostat: 'Relay for the heater'};
 function recipeParts(it, boards, experimental) {
   const rows = rowsOf(it.connections);
   const parts = new Map();
@@ -4995,7 +5049,7 @@ async function copyToken(id) {
 function rowsFromIo(io, connections = io.draft) {
   return connections.filter(d => d.type !== 'none')
     .map(d => ({slot: d.index, type: d.type, pin: isBle(d.type) ? 0 : d.pin, pin2: d.pin2, inverted: d.inverted, name: d.name,
-      code: d.code || '', mac: d.mac || '', number: d.number || 0, power: d.power || 'off', off_after: d.off_after || 0,
+      code: d.code || '', mac: d.mac || '', number: d.number || 0, number2: d.number2 || 0, power: d.power || 'off', off_after: d.off_after || 0,
       controls: d.controls === undefined ? null : d.controls,
       group: d.group ? ((io.groups || [])[d.group - 1] || `Group ${d.group}`) : ''}));
 }
@@ -5021,6 +5075,7 @@ function specYaml(name, rows, components = [], drivers = [], rules = [], ble = n
     if (r.type === 'sht4x') lines.push(`    scl: ${r.pin2}`);
     if (d && d.pins === 2) lines.push(`    pin2: ${r.pin2}`);
     if (d?.number) lines.push(`    number: ${r.number || 0}`);
+    if (d?.number2) lines.push(`    number2: ${r.number2 || 0}`);
     if (isIr(r.type)) lines.push(`    code: ${r.code}`);
     if (r.inverted) lines.push('    inverted: true');
     if (optOutput(r.type, d) && r.power && r.power !== 'off') lines.push(`    power: ${r.power}`);
@@ -5178,7 +5233,7 @@ function sameConnectionPins(before, after, drivers) {
 function sameConnection(before, after, drivers) {
   return sameConnectionPins(before, after, drivers) &&
     ['type', 'name', 'inverted', 'code', 'mac', 'number', 'power', 'off_after', 'controls', 'group']
-      .every(key => before[key] === after[key]);
+      .every(key => before[key] === after[key]) && (before.number2 || 0) === (after.number2 || 0);
 }
 
 function configurationReview(io, rows, name, drivers, connections, bluetooth = [], rules = []) {
@@ -5231,7 +5286,8 @@ function diffLines(io, rows, name, drivers = []) {
     const old = before.get(r.slot);
     if (old && sameConnection(old, r, drivers)) continue;
     const d = connectionDriver(r.type, drivers);
-    const where = d ? [d.pins > 0 ? r.pin : null, d.pins > 1 ? r.pin2 : null, d.number ? `n=${r.number || 0}` : null].filter(x => x !== null).join(' ')
+    const where = d ? [d.pins > 0 ? r.pin : null, d.pins > 1 ? r.pin2 : null, d.number ? `n=${r.number || 0}` : null,
+      d.number2 ? `n2=${r.number2 || 0}` : null].filter(x => x !== null).join(' ')
       : isBle(r.type) ? r.mac : r.type === 'sht4x' ? `${r.pin} ${r.pin2}` : isIr(r.type) ? `${r.pin} ${r.code}` : `${r.pin}`;
     const options = [optOutput(r.type, d) && r.power && r.power !== 'off' ? `power=${r.power}` : null,
       optOutput(r.type, d) && r.off_after ? `off_after=${r.off_after}` : null,

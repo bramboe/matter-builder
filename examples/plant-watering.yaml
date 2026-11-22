@@ -1,0 +1,11 @@
+# Summary: Measure soil moisture and water a plant with a small valve or pump, at most ten minutes at a time.
+# Setup: Connect a capacitive soil sensor (v1.2) to analog GPIO 2, and a valve or pump relay to GPIO 4.
+# Setup: Note the raw reading in dry air and in water on the page and set them as the two readings.
+device:
+  name: Plant watering
+  app: generic
+  board: esp32-c6
+
+connections:
+  - { slot: 0, type: soil_moisture, pin: 2, number: 2800, number2: 1200, name: Soil }
+  - { slot: 1, type: valve, pin: 4, off_after: 600, name: Watering }

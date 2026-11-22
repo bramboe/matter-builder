@@ -1,6 +1,10 @@
 #include "matter_device.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <vector>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -11,6 +15,11 @@
 #include <data_model_provider/clusters/electrical_power_measurement/integration.h>
 
 #include <app/clusters/boolean-state-server/BooleanStateCluster.h>
+#include <app/clusters/illuminance-measurement-server/IlluminanceMeasurementCluster.h>
+#include <app/clusters/window-covering-server/window-covering-server.h>
+#include <data_model_provider/clusters/pressure_measurement/integration.h>
+#include <data_model_provider/clusters/soil_measurement/integration.h>
+#include <system/SystemClock.h>
 #include <app/clusters/occupancy-sensor-server/OccupancySensingCluster.h>
 #include <app/clusters/relative-humidity-measurement-server/CodegenIntegration.h>
 #include <app/clusters/switch-server/CodegenIntegration.h>
@@ -25,6 +34,13 @@
 #include <platform/internal/GenericDeviceInstanceInfoProvider.h>
 
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "sdkconfig.h"
+#if CONFIG_SUPPORT_FAN_CONTROL_CLUSTER && CONFIG_SUPPORT_THERMOSTAT_CLUSTER && CONFIG_SUPPORT_VALVE_CONFIGURATION_AND_CONTROL_CLUSTER
+#include <app/clusters/fan-control-server/CodegenIntegration.h>
+#include <app/clusters/valve-configuration-and-control-server/CodegenIntegration.h>
+#include <app/clusters/valve-configuration-and-control-server/ValveConfigurationAndControlCluster.h>
+#endif
 #include "io.h"
 #include "rules.h"
 #include "matter_info.h"
@@ -191,6 +207,14 @@ bool is_color_attribute(uint32_t id) {
 // Matter the real states and then lets writes through.
 bool started = false;
 
+// More device types (below): what an output changing by itself, a new
+// temperature or a write does to them
+void fan_follow(int i, bool on);
+void valve_follow(int i, bool on);
+void thermostat_heard(int source);
+void thermostat_written(int i);
+bool is_thermostat(int i);
+
 // Matter writes an output: switch the pin before the value is stored
 esp_err_t on_attribute(attribute::callback_type_t type, uint16_t endpoint_id, uint32_t cluster_id,
                        uint32_t attribute_id, esp_matter_attr_val_t* val, void*) {
@@ -220,6 +244,8 @@ esp_err_t on_attribute(attribute::callback_type_t type, uint16_t endpoint_id, ui
         io::set_output(index, is_on, val->val.u8);
     } else if (cluster_id == ColorControl::Id && is_color_attribute(attribute_id) && io::matter_of(index) == 6) {
         io::set_color(index, stored_color(endpoint_id, attribute_id, val));
+    } else if (cluster_id == Thermostat::Id && is_thermostat(index)) {
+        thermostat_written(index);  // after the value is stored
     }
     return ESP_OK;
 }
@@ -251,6 +277,13 @@ T* cluster_on(uint16_t ep, chip::ClusterId id) {
     return static_cast<T*>(esp_matter::data_model::provider::get_instance().registry().Get(chip::app::ConcreteClusterPath(ep, id)));
 }
 
+// Contact, water leak, rain and freeze: all a Boolean State (true: closed, wet, cold)
+bool is_boolean_state(int kind) {
+    using io::Matter;
+    return kind == 3 || kind == static_cast<int>(Matter::leak) || kind == static_cast<int>(Matter::rain) ||
+           kind == static_cast<int>(Matter::freeze);
+}
+
 void set_contact(uint16_t ep, bool closed) {
     auto* cluster = cluster_on<BooleanStateCluster>(ep, BooleanState::Id);
     if (cluster == nullptr) {
@@ -266,7 +299,7 @@ void on_input(int index, bool active) {
         const bool on = (arg & 1) != 0;
         const uint16_t ep = endpoint_of[i];
         if (ep == 0) return;
-        if (io::matter_of(i) == 3) {
+        if (is_boolean_state(io::matter_of(i))) {
             set_contact(ep, on);
         } else {
             set_occupancy(ep, on);
@@ -299,6 +332,9 @@ void on_output(int index, bool on) {
     (void) chip::DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t arg) {
         const int i = static_cast<int>(arg >> 1);
         if (endpoint_of[i] == 0) return;
+        const int kind = io::matter_of(i);
+        if (kind == static_cast<int>(io::Matter::fan)) return fan_follow(i, (arg & 1) != 0);
+        if (kind == static_cast<int>(io::Matter::valve)) return valve_follow(i, (arg & 1) != 0);
         esp_matter_attr_val_t value = esp_matter_bool((arg & 1) != 0);
         attribute::update(endpoint_of[i], OnOff::Id, OnOff::Attributes::OnOff::Id, &value);
     }, (static_cast<intptr_t>(index) << 1) | (on ? 1 : 0));
@@ -312,13 +348,16 @@ void update_climate(int i) {
         (void) t->SetMeasuredValue(chip::app::DataModel::MakeNullable(centi_celsius));
     }
     if (auto* h = RelativeHumidityMeasurement::FindClusterOnEndpoint(endpoint_of[i])) {
-        (void) h->SetMeasuredValue(chip::app::DataModel::MakeNullable(centi_percent));
+        // A BMP280 has no humidity: it stays unknown
+        if (centi_percent <= 10000) (void) h->SetMeasuredValue(chip::app::DataModel::MakeNullable(centi_percent));
     }
 }
 
 void on_climate(int index, int16_t, uint16_t) {
-    (void) chip::DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t arg) { update_climate(static_cast<int>(arg)); },
-                                                         index);
+    (void) chip::DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t arg) {
+        update_climate(static_cast<int>(arg));
+        thermostat_heard(static_cast<int>(arg));
+    }, index);
 }
 
 namespace epm = ElectricalPowerMeasurement;
@@ -390,6 +429,24 @@ void update_measurement(int slot, unsigned channel) {
         if (value >= 0) ppm = static_cast<float>(value);
         auto attribute = esp_matter_nullable_float(ppm);
         attribute::update(ep, co2::Id, co2::Attributes::MeasuredValue::Id, &attribute);
+    } else if (io::matter_of(slot) == static_cast<int>(io::Matter::light) && channel == 0) {
+        // MeasuredValue is 10 000 × log10(lux) + 1 (0: too dark to measure)
+        chip::app::DataModel::Nullable<uint16_t> measured;
+        if (value >= 0) {
+            measured.SetNonNull(static_cast<uint16_t>(
+                value == 0 ? 0 : std::min(10000.0 * std::log10(static_cast<double>(value)) + 1.0, 65534.0)));
+        }
+        if (auto* c = cluster_on<IlluminanceMeasurementCluster>(ep, IlluminanceMeasurement::Id)) {
+            (void) c->SetMeasuredValue(measured);
+        }
+    } else if (io::matter_of(slot) == static_cast<int>(io::Matter::weather) && channel == 0) {
+        chip::app::DataModel::Nullable<int16_t> hpa;  // MeasuredValue: 0.1 kPa, which is 1 hPa
+        if (value >= 0) hpa.SetNonNull(static_cast<int16_t>((value + 5) / 10));
+        (void) PressureMeasurement::SetMeasuredValue(ep, hpa);
+    } else if (io::matter_of(slot) == static_cast<int>(io::Matter::soil) && channel == 0) {
+        SoilMeasurement::Attributes::SoilMoistureMeasuredValue::TypeInfo::Type percent;
+        if (value >= 0) percent.SetNonNull(static_cast<uint8_t>(value));
+        (void) SoilMeasurement::SetSoilMoistureMeasuredValue(ep, percent);
     } else if (io::matter_of(slot) == static_cast<int>(io::Matter::electrical)) {
         if (channel == 0) {
             MatterReportingAttributeChangeCallback(ep, epm::Id, epm::Attributes::ActivePower::Id);
@@ -424,6 +481,417 @@ void add_energy_meter(endpoint_t* ep, int slot) {
         ESP_LOGE(TAG, "Connection %d: could not register power measurements", slot);
         power_cluster[slot].reset();
     }
+}
+
+// ---------------------------------------------------------------- more device types
+
+namespace wc = WindowCovering;
+namespace fc = FanControl;
+namespace vcc = ValveConfigurationAndControl;
+namespace ts = Thermostat;
+using chip::System::Clock::Milliseconds32;
+using Percent100ths = chip::Percent100ths;
+
+constexpr int64_t MS = 1000;
+constexpr uint32_t COVER_TICK_MS = 200;
+constexpr int64_t COVER_PAUSE_US = 400 * MS;  // between changing direction: the motor stops first
+constexpr Percent100ths CLOSED = 10000;      // Matter: 0 is fully open, 10000 fully closed
+
+// A blind or curtain: its position is counted from the travel time (the
+// setting, 0: 20 s), as relays have no feedback. At fully open or closed it
+// runs a second longer, so it really gets there and the count starts over.
+struct Cover {
+    int direction = 0;  // the motor: -1 opening, 1 closing, 0 still
+    int64_t last_us = 0;
+    int64_t pause_until = 0;
+    int64_t overrun_until = 0;
+    int32_t position = 0;  // percent100ths, as Matter keeps it
+    Percent100ths target = 0;
+    int64_t reported_us = 0;
+};
+Cover covers[io::SLOTS];
+
+int64_t travel_us(int i) {
+    const uint16_t seconds = io::number_of(io::slot(i));
+    return (seconds ? seconds : 20) * 1000 * MS;
+}
+
+void report_cover(int i) {
+    const uint16_t ep = endpoint_of[i];
+    Cover& c = covers[i];
+    wc::LiftPositionSet(ep, chip::app::DataModel::MakeNullable(static_cast<Percent100ths>(c.position)));
+    const auto state = c.direction < 0 ? wc::OperationalState::MovingUpOrOpen
+                       : c.direction > 0 ? wc::OperationalState::MovingDownOrClose
+                                         : wc::OperationalState::Stall;
+    wc::OperationalStateSet(ep, wc::OperationalStatus::kLift, state);
+    wc::OperationalStateSet(ep, wc::OperationalStatus::kGlobal, state);
+    io::report_measurement(i, 0, 100 - (c.position + 50) / 100);  // % open, for the page
+    io::report_measurement(i, 1, c.direction);
+}
+
+void cover_tick(chip::System::Layer*, void* arg);
+
+void cover_run(int i, int direction) {
+    Cover& c = covers[i];
+    c.direction = direction;
+    c.last_us = esp_timer_get_time();
+    io::move(i, direction);
+    report_cover(i);
+    if (direction != 0) {
+        chip::DeviceLayer::SystemLayer().StartTimer(Milliseconds32(COVER_TICK_MS), cover_tick,
+                                                    reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+    }
+}
+
+void cover_stop(int i) {
+    Cover& c = covers[i];
+    c.overrun_until = 0;
+    if (c.direction != 0) c.pause_until = esp_timer_get_time() + COVER_PAUSE_US;
+    cover_run(i, 0);
+}
+
+// Towards the target: a change of direction stops first and waits a moment
+void cover_go(int i) {
+    Cover& c = covers[i];
+    const int want = c.target > c.position ? 1 : c.target < c.position ? -1 : 0;
+    if (want == c.direction && want != 0) return;
+    if (c.direction != 0 && want != c.direction) cover_stop(i);
+    if (want == 0) return;
+    const int64_t wait = c.pause_until - esp_timer_get_time();
+    if (wait > 0) {
+        chip::DeviceLayer::SystemLayer().StartTimer(Milliseconds32(static_cast<uint32_t>(wait / MS) + 1), cover_tick,
+                                                    reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+        return;
+    }
+    c.overrun_until = 0;
+    cover_run(i, want);
+}
+
+void cover_tick(chip::System::Layer*, void* arg) {
+    const int i = static_cast<int>(reinterpret_cast<intptr_t>(arg));
+    Cover& c = covers[i];
+    if (endpoint_of[i] == 0) return;
+    if (c.direction == 0) return cover_go(i);  // after the pause
+    const int64_t now = esp_timer_get_time();
+    const int64_t moved = (now - c.last_us) * CLOSED / travel_us(i);
+    c.last_us = now;
+    c.position = std::clamp<int32_t>(c.position + static_cast<int32_t>(c.direction * moved), 0, CLOSED);
+    const bool there = c.direction > 0 ? c.position >= c.target : c.position <= c.target;
+    if (there) {
+        c.position = c.target;
+        if (c.target == 0 || c.target == CLOSED) {
+            if (c.overrun_until == 0) c.overrun_until = now + 1000 * MS;
+            if (now < c.overrun_until) {
+                chip::DeviceLayer::SystemLayer().StartTimer(Milliseconds32(COVER_TICK_MS), cover_tick, arg);
+                return;
+            }
+        }
+        cover_stop(i);
+        return;
+    }
+    if (now - c.reported_us > 1000 * MS) {  // the position while it moves, once a second
+        c.reported_us = now;
+        report_cover(i);
+    }
+    chip::DeviceLayer::SystemLayer().StartTimer(Milliseconds32(COVER_TICK_MS), cover_tick, arg);
+}
+
+class CoverDrive : public wc::Delegate {
+public:
+    int slot = 0;
+    CHIP_ERROR HandleMovement(wc::WindowCoveringType type) override {
+        if (type != wc::WindowCoveringType::Lift) return CHIP_NO_ERROR;
+        chip::app::DataModel::Nullable<Percent100ths> target;
+        if (wc::Attributes::TargetPositionLiftPercent100ths::Get(endpoint_of[slot], target) ==
+                chip::Protocols::InteractionModel::Status::Success && !target.IsNull()) {
+            covers[slot].target = std::min<Percent100ths>(target.Value(), CLOSED);
+            cover_go(slot);
+        }
+        return CHIP_NO_ERROR;
+    }
+    CHIP_ERROR HandleStopMotion() override {
+        // Stopped where it is: the server sets the target to this position
+        Cover& c = covers[slot];
+        if (c.direction != 0) cover_tick(nullptr, reinterpret_cast<void*>(static_cast<intptr_t>(slot)));
+        c.target = static_cast<Percent100ths>(c.position);
+        cover_stop(slot);
+        return CHIP_NO_ERROR;
+    }
+};
+CoverDrive cover_drive[io::SLOTS];
+
+void add_cover(endpoint_t* ep, int i) {
+    namespace feature = cluster::window_covering::feature;
+    endpoint::window_covering::config_t config;
+    config.window_covering.type = static_cast<uint8_t>(wc::Type::kRollerShade);
+    config.window_covering.feature_flags = feature::lift::get_id() | feature::position_aware_lift::get_id();
+    cover_drive[i].slot = i;
+    config.window_covering.delegate = &cover_drive[i];
+    endpoint::window_covering::add(ep, &config);
+}
+
+// Fan, valve and thermostat: their clusters do not fit the ESP32-C3's 4 MB
+// (sdkconfig.defaults.esp32c3 leaves them out), so neither do these types
+#define MB_MORE_OUTPUTS (CONFIG_SUPPORT_FAN_CONTROL_CLUSTER && CONFIG_SUPPORT_THERMOSTAT_CLUSTER && \
+                         CONFIG_SUPPORT_VALVE_CONFIGURATION_AND_CONTROL_CLUSTER)
+#if MB_MORE_OUTPUTS
+// A fan: on a relay only off and high; with PWM its speed in percent (0-100)
+class FanDrive : public fc::Delegate {
+public:
+    int slot = 0;
+    chip::Protocols::InteractionModel::Status HandleStep(fc::StepDirectionEnum, bool, bool) override {
+        return chip::Protocols::InteractionModel::Status::UnsupportedCommand;
+    }
+    void OnFanDriveStateChanged(const fc::FanDriveState& state) override {
+        uint8_t percent = state.mode == fc::FanModeEnum::kOff ? 0
+                          : !state.percentSetting.IsNull() ? state.percentSetting.Value()
+                                                           : 100;
+        if (state.mode != fc::FanModeEnum::kOff && percent == 0) percent = 100;
+        const bool on = percent > 0;
+        io::set_output(slot, on, on ? static_cast<uint8_t>(std::max(1, percent * 254 / 100)) : 0);
+        if (auto* c = fc::FindClusterOnEndpoint(endpoint_of[slot])) (void) c->SetPercentCurrent(percent);
+    }
+};
+FanDrive fan_drive[io::SLOTS];
+
+void add_fan(endpoint_t* ep, int i, bool speed) {
+    endpoint::fan::config_t config;
+    // OffLowMedHigh (0) with a speed, else OffHigh (5): on or off
+    config.fan_control.fan_mode_sequence = speed ? 0 : 5;
+    config.fan_control.fan_mode = 0;
+    endpoint::fan::add(ep, &config);
+    fan_drive[i].slot = i;
+}
+
+// The fan changed on the device (a button, a rule, off after): Matter follows
+void fan_follow(int i, bool on) {
+    chip::app::Clusters::FanControlCluster* c = fc::FindClusterOnEndpoint(endpoint_of[i]);
+    if (c == nullptr) return;
+    if (!on) {
+        (void) c->SetFanMode(fc::FanModeEnum::kOff);
+    } else if (c->GetPercentCurrent() == 0) {
+        (void) c->SetFanMode(fc::FanModeEnum::kHigh);
+    }
+}
+
+// A water valve on a relay: open and closed, the time it stays open is the
+// connection's "off after" (on the device) or the controller's open duration
+chip::app::Clusters::ValveConfigurationAndControlCluster* valve_cluster(int i) {
+    return cluster_on<chip::app::Clusters::ValveConfigurationAndControlCluster>(endpoint_of[i], vcc::Id);
+}
+void valve_state(int i, bool open) {
+    (void) chip::DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t arg) {
+        if (auto* c = valve_cluster(static_cast<int>(arg >> 1))) {
+            c->UpdateCurrentState((arg & 1) ? vcc::ValveStateEnum::kOpen : vcc::ValveStateEnum::kClosed);
+        }
+    }, (static_cast<intptr_t>(i) << 1) | (open ? 1 : 0));
+}
+
+class ValveDrive : public vcc::Delegate {
+public:
+    int slot = 0;
+    chip::app::DataModel::Nullable<chip::Percent> HandleOpenValve(chip::app::DataModel::Nullable<chip::Percent>) override {
+        io::set_output(slot, true, 0);
+        valve_state(slot, true);
+        return {};
+    }
+    CHIP_ERROR HandleCloseValve() override {
+        io::set_output(slot, false, 0);
+        valve_state(slot, false);
+        return CHIP_NO_ERROR;
+    }
+    void HandleRemainingDurationTick(uint32_t) override {}
+};
+ValveDrive valve_drive[io::SLOTS];
+
+void valve_follow(int i, bool on) {
+    auto* c = valve_cluster(i);
+    if (c == nullptr) return;
+    if (on) {
+        (void) c->OpenValve(chip::app::DataModel::NullNullable, chip::app::DataModel::NullNullable);
+    } else {
+        (void) c->CloseValve();
+    }
+}
+
+// A heating thermostat: the device switches the heater itself, from the
+// temperature of another connection (the setting), on below the set
+// temperature minus the margin (second setting, tenths of a degree, 0: 0.5 °C)
+// and off at the set temperature. Without a temperature for 15 minutes the
+// heater goes off: never heat blind.
+constexpr int64_t THERMOSTAT_STALE_US = 15 * 60 * 1000 * MS;
+int64_t heard_us[io::SLOTS] = {};
+
+bool is_thermostat(int i) { return io::matter_of(i) == static_cast<int>(io::Matter::thermostat); }
+int source_of(int i) {
+    const int source = io::number_of(io::slot(i));
+    return source >= 0 && source < io::SLOTS && source != i ? source : -1;
+}
+
+void thermostat_run(int i) {
+    const uint16_t ep = endpoint_of[i];
+    if (ep == 0) return;
+    const int source = source_of(i);
+    int16_t centi_celsius = 0;
+    uint16_t centi_percent = 0;
+    const bool fresh = source >= 0 && io::climate(source, centi_celsius, centi_percent) && heard_us[source] != 0 &&
+                       esp_timer_get_time() - heard_us[source] < THERMOSTAT_STALE_US;
+    nullable<int16_t> local;
+    if (fresh) local = centi_celsius;
+    esp_matter_attr_val_t value = esp_matter_nullable_int16(local);
+    attribute::update(ep, ts::Id, ts::Attributes::LocalTemperature::Id, &value);
+
+    esp_matter_attr_val_t mode = esp_matter_invalid(nullptr), setpoint = esp_matter_invalid(nullptr);
+    if (attribute_t* a = attribute::get(ep, ts::Id, ts::Attributes::SystemMode::Id)) attribute::get_val(a, &mode);
+    if (attribute_t* a = attribute::get(ep, ts::Id, ts::Attributes::OccupiedHeatingSetpoint::Id)) {
+        attribute::get_val(a, &setpoint);
+    }
+    const bool heat_mode = mode.val.u8 == static_cast<uint8_t>(ts::SystemModeEnum::kHeat);
+    const int16_t target = setpoint.val.i16;
+    const uint16_t margin = io::number2_of(io::slot(i)) ? io::number2_of(io::slot(i)) * 10 : 50;
+    static bool on[io::SLOTS] = {};
+    if (!heat_mode || !fresh) {
+        on[i] = false;
+    } else if (centi_celsius <= target - margin) {
+        on[i] = true;
+    } else if (centi_celsius >= target) {
+        on[i] = false;
+    }
+    io::set_heating(i, on[i]);
+    esp_matter_attr_val_t running = esp_matter_bitmap16(on[i] ? 1 : 0);  // bit 0: heat
+    attribute::update(ep, ts::Id, ts::Attributes::ThermostatRunningState::Id, &running);
+    io::report_measurement(i, 0, target);
+    io::report_measurement(i, 1, heat_mode ? 1 : 0);
+}
+
+void thermostat_heard(int source) {
+    heard_us[source] = esp_timer_get_time();
+    for (int i = 0; i < io::SLOTS; ++i) {
+        if (is_thermostat(i) && source_of(i) == source) thermostat_run(i);
+    }
+}
+
+void thermostat_written(int i) {
+    (void) chip::DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t arg) { thermostat_run(static_cast<int>(arg)); }, i);
+}
+
+// Every minute: a temperature that stopped coming switches the heater off
+void thermostat_check(chip::System::Layer*, void*) {
+    for (int i = 0; i < io::SLOTS; ++i) {
+        if (is_thermostat(i)) thermostat_run(i);
+    }
+    chip::DeviceLayer::SystemLayer().StartTimer(Milliseconds32(60 * 1000), thermostat_check, nullptr);
+}
+
+void add_thermostat(endpoint_t* ep) {
+    namespace feature = cluster::thermostat::feature;
+    endpoint::thermostat::config_t config;
+    config.thermostat.feature_flags = feature::heating::get_id();
+    config.thermostat.control_sequence_of_operation = static_cast<uint8_t>(ts::ControlSequenceOfOperationEnum::kHeatingOnly);
+    config.thermostat.system_mode = static_cast<uint8_t>(ts::SystemModeEnum::kHeat);
+    config.thermostat.local_temperature = nullable<int16_t>();
+    config.thermostat.features.heating.occupied_heating_setpoint = 2000;
+    endpoint::thermostat::add(ep, &config);
+    cluster_t* c = cluster::get(ep, ts::Id);
+    if (c != nullptr) cluster::thermostat::attribute::create_thermostat_running_state(c, 0);
+}
+
+#else
+void fan_follow(int, bool) {}
+void valve_follow(int, bool) {}
+void thermostat_heard(int) {}
+void thermostat_written(int) {}
+bool is_thermostat(int) { return false; }
+void thermostat_run(int) {}
+#endif  // MB_MORE_OUTPUTS
+
+void add_weather_sensor(endpoint_t* ep) {
+    endpoint::temperature_sensor::config_t temperature;
+    endpoint::temperature_sensor::add(ep, &temperature);
+    endpoint::humidity_sensor::config_t humidity;
+    endpoint::humidity_sensor::add(ep, &humidity);
+    endpoint::pressure_sensor::config_t pressure;
+    pressure.pressure_measurement.min_measured_value = 300;   // hPa
+    pressure.pressure_measurement.max_measured_value = 1100;
+    endpoint::pressure_sensor::add(ep, &pressure);
+}
+
+void add_light_sensor(endpoint_t* ep) {
+    endpoint::light_sensor::config_t config;
+    config.illuminance_measurement.measured_value = nullable<uint16_t>();
+    config.illuminance_measurement.min_measured_value = 1;
+    config.illuminance_measurement.max_measured_value = 50001;  // 10 000 × log10(65 535 lx) + 1 ≈ 48 165
+    endpoint::light_sensor::add(ep, &config);
+}
+
+void add_soil_sensor(endpoint_t* ep) {
+    // The cluster needs its limits before Matter starts: 0-100 %
+    using Globals::Structs::MeasurementAccuracyRangeStruct::Type;
+    static const Type ranges[] = {[] { Type r; r.rangeMin = 0; r.rangeMax = 100; return r; }()};
+    Globals::Structs::MeasurementAccuracyStruct::Type limits;
+    limits.measurementType = Globals::MeasurementTypeEnum::kSoilMoisture;
+    limits.measured = true;
+    limits.minMeasuredValue = 0;
+    limits.maxMeasuredValue = 100;
+    limits.accuracyRanges = chip::app::DataModel::List<const Type>(ranges, 1);
+    SoilMeasurement::SetSoilMoistureLimits(endpoint::get_id(ep), limits);
+    endpoint::soil_sensor::config_t config;
+    endpoint::soil_sensor::add(ep, &config);
+}
+
+void add_boolean_sensor(endpoint_t* ep, int i, io::Matter kind) {
+    if (kind == io::Matter::leak) {
+        endpoint::water_leak_detector::config_t config;
+        config.boolean_state.state_value = io::input_active(i);
+        endpoint::water_leak_detector::add(ep, &config);
+    } else if (kind == io::Matter::rain) {
+        endpoint::rain_sensor::config_t config;
+        config.boolean_state.state_value = io::input_active(i);
+        endpoint::rain_sensor::add(ep, &config);
+    } else {
+        endpoint::water_freeze_detector::config_t config;
+        config.boolean_state.state_value = io::input_active(i);
+        endpoint::water_freeze_detector::add(ep, &config);
+    }
+}
+
+// After Matter started: the delegates, and the state as it really is
+void start_more_types() {
+    bool thermostats = false;
+    for (int i = 0; i < io::SLOTS; ++i) {
+        const uint16_t ep = endpoint_of[i];
+        if (ep == 0) continue;
+        const int kind = io::matter_of(i);
+        if (kind == static_cast<int>(io::Matter::cover)) {
+            chip::app::DataModel::Nullable<Percent100ths> current;
+            wc::Attributes::CurrentPositionLiftPercent100ths::Get(ep, current);
+            covers[i].position = current.IsNull() ? 0 : std::min<Percent100ths>(current.Value(), CLOSED);
+            covers[i].target = static_cast<Percent100ths>(covers[i].position);
+            wc::Attributes::TargetPositionLiftPercent100ths::Set(ep, covers[i].target);
+            report_cover(i);
+#if MB_MORE_OUTPUTS
+        } else if (kind == static_cast<int>(io::Matter::fan)) {
+            fc::SetDefaultDelegate(ep, &fan_drive[i]);
+            if (chip::app::Clusters::FanControlCluster* c = fc::FindClusterOnEndpoint(ep)) {
+                (void) c->SetFanMode(io::output_on(i) ? fc::FanModeEnum::kHigh : fc::FanModeEnum::kOff);
+            }
+        } else if (kind == static_cast<int>(io::Matter::valve)) {
+            valve_drive[i].slot = i;
+            vcc::SetDefaultDelegate(ep, &valve_drive[i]);
+            if (auto* c = valve_cluster(i)) {
+                c->UpdateCurrentState(io::output_on(i) ? vcc::ValveStateEnum::kOpen : vcc::ValveStateEnum::kClosed);
+            }
+        } else if (kind == static_cast<int>(io::Matter::thermostat)) {
+            thermostats = true;
+            thermostat_run(i);
+#endif
+        }
+    }
+#if MB_MORE_OUTPUTS
+    if (thermostats) chip::DeviceLayer::SystemLayer().StartTimer(Milliseconds32(60 * 1000), thermostat_check, nullptr);
+#else
+    (void) thermostats;
+#endif
 }
 
 // ---------------------------------------------------------------- endpoints
@@ -527,6 +995,38 @@ void add_device_type(endpoint_t* ep, int i) {
         case static_cast<int>(io::Matter::electrical):
             add_energy_meter(ep, i);
             break;
+        case static_cast<int>(io::Matter::leak):
+        case static_cast<int>(io::Matter::rain):
+        case static_cast<int>(io::Matter::freeze):
+            add_boolean_sensor(ep, i, static_cast<io::Matter>(io::matter_of(i)));
+            break;
+        case static_cast<int>(io::Matter::light):
+            add_light_sensor(ep);
+            break;
+        case static_cast<int>(io::Matter::weather):
+            add_weather_sensor(ep);
+            break;
+        case static_cast<int>(io::Matter::soil):
+            add_soil_sensor(ep);
+            break;
+        case static_cast<int>(io::Matter::cover):
+            add_cover(ep, i);
+            break;
+#if MB_MORE_OUTPUTS
+        case static_cast<int>(io::Matter::fan):
+            add_fan(ep, i, io::slot(i).type == io::type_named("fan_speed"));
+            break;
+        case static_cast<int>(io::Matter::valve): {
+            endpoint::water_valve::config_t config;
+            config.valve_configuration_and_control.open_duration = nullable<uint32_t>();
+            config.valve_configuration_and_control.default_open_duration = nullable<uint32_t>();
+            endpoint::water_valve::add(ep, &config);
+            break;
+        }
+        case static_cast<int>(io::Matter::thermostat):
+            add_thermostat(ep);
+            break;
+#endif
         default:
             break;
     }
@@ -662,7 +1162,11 @@ void after_start() {
                                   BridgedDeviceBasicInformation::Attributes::NodeLabel::Id, &device_name);
             }
             const int kind = io::matter_of(i);
-            if (kind == 5) update_climate(i);
+            if (kind == 5 || kind == static_cast<int>(io::Matter::weather)) update_climate(i);
+            if (kind == static_cast<int>(io::Matter::light) || kind == static_cast<int>(io::Matter::weather) ||
+                kind == static_cast<int>(io::Matter::soil)) {
+                update_measurement(i, 0);
+            }
             // The output as it really is after power-on (Matter keeps its own
             // stored value, which may differ): off, on, or as set for it
             if ((kind == 0 || kind == 1 || kind == 6) && !io::is_momentary(i)) {
@@ -690,7 +1194,7 @@ void after_start() {
                 update_measurement(i, 1);
             }
             // Inputs may have changed before Matter listened (Bluetooth starts first)
-            if (kind == 3) {
+            if (is_boolean_state(kind)) {
                 set_contact(endpoint_of[i], io::input_active(i));
             } else if (kind == 4) {
                 set_occupancy(endpoint_of[i], io::input_active(i));
@@ -705,11 +1209,77 @@ void after_start() {
             esp_matter_attr_val_t on = esp_matter_bool(rules::enabled(i));
             attribute::update(rule_endpoint_of[i], OnOff::Id, OnOff::Attributes::OnOff::Id, &on);
         }
+        start_more_types();
         started = true;  // from now on a write is a command
     });
 }
 
 }  // namespace
+
+// cover <n> open|close|stop|<0-100 % open>
+std::string cover_command(const std::vector<std::string>& args) {
+    const int i = args.size() == 3 ? std::atoi(args[1].c_str()) : -1;
+    if (i < 0 || i >= io::SLOTS || args[1].empty() || !std::isdigit(static_cast<unsigned char>(args[1][0])) ||
+        io::matter_of(i) != static_cast<int>(io::Matter::cover)) {
+        return "cover <n> open|close|stop|<0-100 % open>: n is a blind or curtain\n";
+    }
+    const std::string& what = args[2];
+    int open = what == "open" ? 100 : what == "close" ? 0 : -1;
+    if (open < 0 && what != "stop") {
+        char* end = nullptr;
+        const long value = std::strtol(what.c_str(), &end, 10);
+        if (what.empty() || *end != '\0' || value < 0 || value > 100) return "open, close, stop or 0-100 (% open)\n";
+        open = static_cast<int>(value);
+    }
+    std::string out = "ok\n";
+    const bool ran = matter_thread::run([&] {
+        if (endpoint_of[i] == 0) {
+            out = "not in Matter yet\n";
+            return;
+        }
+        if (open < 0) {
+            (void) cover_drive[i].HandleStopMotion();
+            wc::Attributes::TargetPositionLiftPercent100ths::Set(endpoint_of[i], covers[i].target);
+            return;
+        }
+        const auto target = static_cast<Percent100ths>((100 - open) * 100);
+        wc::Attributes::TargetPositionLiftPercent100ths::Set(endpoint_of[i], target);
+        covers[i].target = target;
+        cover_go(i);
+    });
+    return ran ? out : "Matter is busy, try again\n";
+}
+
+// setpoint <n> <°C>|off|heat
+std::string setpoint_command(const std::vector<std::string>& args) {
+    const int i = args.size() == 3 ? std::atoi(args[1].c_str()) : -1;
+    if (i < 0 || i >= io::SLOTS || !is_thermostat(i)) return "setpoint <n> <°C>|off|heat: n is a thermostat\n";
+    const std::string& what = args[2];
+    int centi = -1;
+    if (what != "off" && what != "heat") {
+        char* end = nullptr;
+        const double value = std::strtod(what.c_str(), &end);
+        if (what.empty() || *end != '\0' || value < 7 || value > 30) return "a temperature of 7-30 °C, off or heat\n";
+        centi = static_cast<int>(value * 100 + 0.5);
+    }
+    std::string out = "ok\n";
+    const bool ran = matter_thread::run([&] {
+        if (endpoint_of[i] == 0) {
+            out = "not in Matter yet\n";
+            return;
+        }
+        esp_matter_attr_val_t value;
+        if (centi >= 0) {
+            value = esp_matter_int16(static_cast<int16_t>(centi));
+            attribute::update(endpoint_of[i], ts::Id, ts::Attributes::OccupiedHeatingSetpoint::Id, &value);
+        } else {
+            value = esp_matter_enum8(static_cast<uint8_t>(what == "off" ? ts::SystemModeEnum::kOff : ts::SystemModeEnum::kHeat));
+            attribute::update(endpoint_of[i], ts::Id, ts::Attributes::SystemMode::Id, &value);
+        }
+        thermostat_run(i);
+    });
+    return ran ? out : "Matter is busy, try again\n";
+}
 
 std::string endpoints_text() {
     std::string out;

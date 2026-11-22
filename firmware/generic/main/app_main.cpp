@@ -23,6 +23,7 @@
 #include "http_api.h"
 #include "io.h"
 #include "measurements.h"
+#include "extra_types.h"
 #include "led_strip.h"
 #include "rules.h"
 #include "matter_device.h"
@@ -125,6 +126,8 @@ void load_spec_factory() {
         if (!c.code[0] && !c.mac[0]) {
             s.data[0] = c.number & 0xFF;
             s.data[1] = (c.number >> 8) & 0xFF;
+            s.data[2] = c.number2 & 0xFF;  // a second setting (extra_types.cpp)
+            s.data[3] = (c.number2 >> 8) & 0xFF;
         }
         s.pin = static_cast<uint8_t>(c.pin);
         s.pin2 = static_cast<uint8_t>(c.scl);
@@ -246,6 +249,7 @@ extern "C" void app_main() {
     ble_device::register_type();  // "ble_command", like a component type
     led_strip::register_types();  // "led_strip" and "led_strip_rgbw": LED strips as colour lights
     measurements::register_types();
+    extra_types::register_types();  // leak, rain, freeze, light, weather, soil, blinds, fans, valves, thermostats
     io::register_components();  // component types, before the connections or the spec load
     ble_device::load();
 
@@ -332,6 +336,10 @@ extern "C" void app_main() {
                 cmd_pairing);
     add_command("matter", "matter [open|fabrics|remove <n>|json]   pairing codes, pairing window, controllers\n",
                 cmd_matter);
+    add_command("cover", "cover <n> open|close|stop|<0-100 % open>  move a blind or curtain\n",
+                matter_device::cover_command);
+    add_command("setpoint", "setpoint <n> <°C>|off|heat             a thermostat's temperature and mode\n",
+                matter_device::setpoint_command);
     console_start();
     ESP_LOGI("main", "Matter Builder device running; type 'help'");
 }

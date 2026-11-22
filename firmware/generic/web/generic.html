@@ -289,9 +289,10 @@ dialog > .card{border:0;padding:16px 20px}
         <select id="ioType" hidden></select>
         <div class="sub" id="ioTypeHelp"></div>
         <label class="field" id="ioPinField"><span id="ioPinLabel"></span><select id="ioPin"></select></label>
-        <label class="field" id="ioPin2Field"><span>SCL</span><select id="ioPin2"></select></label>
+        <label class="field" id="ioPin2Field"><span id="ioPin2Label">SCL</span><select id="ioPin2"></select></label>
         <label class="field" id="ioMacField"><span data-t="mac"></span><input id="ioMac" maxlength="17" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" spellcheck="false"></label>
         <label class="field" id="ioNumberField"><span id="ioNumberLabel"></span><input id="ioNumber" type="number" min="0" max="65535" value="0"></label>
+        <label class="field" id="ioNumber2Field" hidden><span id="ioNumber2Label"></span><input id="ioNumber2" type="number" min="0" max="65535" value="0"></label>
         <label class="field" id="ioCodeField"><span data-t="irCode"></span><input id="ioCode" maxlength="13" placeholder="nec:00FF:A25D" autocomplete="off" spellcheck="false"></label>
         <button type="button" class="text" id="ioUseLast" hidden></button>
         <details id="ioMore"><summary data-t="moreOptions"></summary><div class="form" style="grid-template-columns:1fr;margin-top:0">
@@ -877,9 +878,10 @@ const closeMenus = () => document.querySelectorAll('.menu.open').forEach(m => m.
 // Connections: the draft (what is being set up) next to what runs now
 let editing = null;  // index of the connection in the form, null: a new one
 const TYPES = ['relay', 'led', 'button', 'contact', 'motion', 'sht4x', 'ir_send', 'ir_receive', 'ble_sensor', 'ble_presence'];
-const isOutput = type => type === 'relay' || type === 'led' || (driverOf(type) && ['on_off', 'dimmable', 'color'].includes(driverOf(type).matter));
+const isOutput = type => type === 'relay' || type === 'led' || (driverOf(type) && ['on_off', 'dimmable', 'color', 'fan', 'valve'].includes(driverOf(type).matter));
 // Inputs that can switch an output on the device itself (controls=)
-const canControl = type => ['button', 'contact', 'motion', 'ble_presence'].includes(type) || (driverOf(type) && ['button', 'contact', 'occupancy'].includes(driverOf(type).matter));
+const canControl = type => ['button', 'contact', 'motion', 'ble_presence'].includes(type) ||
+  (driverOf(type) && ['button', 'contact', 'occupancy', 'leak', 'rain', 'freeze'].includes(driverOf(type).matter));
 const isIr = type => type === 'ir_send' || type === 'ir_receive';
 const isBle = type => type === 'ble_sensor' || type === 'ble_presence';
 
@@ -898,6 +900,20 @@ function liveText(d, r) {
        `${(r.energy_mwh / 1e6).toFixed(3)} kWh`].filter(Boolean).join(' · ');
   if (d.type === 'sht4x') return r.temperature === undefined ? t('waitingValue')
     : `${r.temperature.toFixed(1)} °C · ${r.humidity.toFixed(0)} %`;
+  const waiting = value => value === undefined ? t('waitingValue') : null;
+  switch (driverOf(d.type)?.matter) {
+    case 'leak': return r.active ? 'Leak' : 'Dry';
+    case 'rain': return r.active ? 'Raining' : 'Dry';
+    case 'freeze': return r.active ? 'Freezing' : 'Not freezing';
+    case 'light': return waiting(r.lux) ?? `${r.lux} lx`;
+    case 'weather': return waiting(r.temperature) ?? [`${r.temperature.toFixed(1)} °C`, r.humidity <= 100 ? `${r.humidity.toFixed(0)} %` : '',
+      r.pressure === undefined ? '' : `${r.pressure.toFixed(1)} hPa`].filter(Boolean).join(' · ');
+    case 'soil': return waiting(r.soil) ?? `${r.soil} %`;
+    case 'cover': return waiting(r.open) ?? `${r.open} % open${r.moving < 0 ? ' · opening' : r.moving > 0 ? ' · closing' : ''}`;
+    case 'valve': return r.on ? 'Open' : 'Closed';
+    case 'thermostat': return r.mode === 'off' ? 'Off' : `${r.on ? 'Heating' : 'Idle'}${r.setpoint === undefined ? '' : ` · ${r.setpoint.toFixed(1)} °C`}`;
+  }
+  if (d.type === 'fan_speed' && r.on) return `${t('testOn')} · ${Math.round(r.level / 2.54)} %`;
   return r.on ? t('testOn') : t('testOff');
 }
 
@@ -923,8 +939,8 @@ function roleOf(d) {
   if (isOutput(d.type) || d.type === 'ir_send') return 'output';
   const drv = driverOf(d.type);
   if (d.type === 'button' || d.type === 'ir_receive' || (drv && drv.matter === 'button')) return 'button';
-  if (['contact', 'motion', 'ble_presence'].includes(d.type) || (drv && ['contact', 'occupancy'].includes(drv.matter))) return 'input';
-  if (d.type === 'sht4x' || d.type === 'ble_sensor' || (drv && ['climate', 'air_quality'].includes(drv.matter))) return 'climate';
+  if (['contact', 'motion', 'ble_presence'].includes(d.type) || (drv && ['contact', 'occupancy', 'leak', 'rain', 'freeze'].includes(drv.matter))) return 'input';
+  if (d.type === 'sht4x' || d.type === 'ble_sensor' || (drv && ['climate', 'air_quality', 'weather'].includes(drv.matter))) return 'climate';
   return '';
 }
 const slotsFor = role => (state ? state.io.draft : []).filter(d => d.type !== 'none' && (!role || roleOf(d) === role));
@@ -1108,7 +1124,8 @@ function optionsText(d) {
 // What each type looks like in the list and in the type choice
 const TYPE_ICON = {relay: 'plug', led: 'light', button: 'button', contact: 'door', motion: 'motion', sht4x: 'temp',
   ir_send: 'ir', ir_receive: 'ir', ble_sensor: 'temp', ble_presence: 'bt', ble_command: 'bt',
-  led_strip: 'light', led_strip_rgbw: 'light'};
+  led_strip: 'light', led_strip_rgbw: 'light', water_leak: 'door', rain_sensor: 'door', freeze_alarm: 'temp', bh1750: 'light',
+  bme280: 'temp', soil_moisture: 'temp', cover: 'door', fan: 'plug', fan_speed: 'plug', valve: 'plug', thermostat: 'temp'};
 const typeIcon = type => TYPE_ICON[type] || 'plug';
 const typeTitle = type => driverOf(type) ? driverOf(type).title : t(type);
 const isMomentary = type => type === 'ir_send' || type === 'ble_command';
@@ -1130,12 +1147,20 @@ document.addEventListener('click', closePops);
 function ioCard(d) {
   const r = state.io.slots[d.index];
   const running = r && r.type === d.type && (isBle(d.type) || r.pin === d.pin);
-  const pins = isBle(d.type) ? d.mac : d.type === 'sht4x' ? `SDA ${d.pin} · SCL ${d.pin2}`
+  const pins = isBle(d.type) ? d.mac : ['sht4x', 'scd4x', 'bh1750', 'bme280'].includes(d.type) ? `SDA ${d.pin} · SCL ${d.pin2}`
+    : d.type === 'cover' ? `↑ ${d.pin} · ↓ ${d.pin2}`
     : driverOf(d.type) && driverOf(d.type).pins === 0 ? (d.number ? `#${d.number}` : '') : `${t('pin')} ${d.pin}`;
   const output = isOutput(d.type) && !isMomentary(d.type);
   // On/off acts at once: a switch. A momentary one is a button; inputs and sensors show their reading
   const control = output && running ? `<input type="checkbox" class="switch" aria-label="${esc(d.name)}" ${r.on ? 'checked' : ''} onchange="ioTest(${d.index}, this.checked)">`
     : isMomentary(d.type) && running ? `<button type="button" class="text" onclick="ioTest(${d.index}, true)">${t('send')}</button>`
+    : d.type === 'cover' && running ? `<span class="reading">${esc(liveText(d, r))}</span>
+        <button type="button" class="icon-btn" aria-label="Open" onclick="coverMove(${d.index}, 'open')">▲</button>
+        <button type="button" class="icon-btn" aria-label="Stop" onclick="coverMove(${d.index}, 'stop')">■</button>
+        <button type="button" class="icon-btn" aria-label="Close" onclick="coverMove(${d.index}, 'close')">▼</button>`
+    : d.type === 'thermostat' && running ? `<span class="reading">${esc(liveText(d, r))}</span>
+        <button type="button" class="icon-btn" aria-label="Lower" onclick="setpointStep(${d.index}, -0.5)">−</button>
+        <button type="button" class="icon-btn" aria-label="Higher" onclick="setpointStep(${d.index}, 0.5)">+</button>`
     : !running ? `<span class="pending">${esc(t('pendingShort'))}</span>`
     : `<span class="reading">${esc(liveText(d, r))}</span>`;
   const state2 = [typeTitle(d.type), pins].filter(Boolean).join(' · ') + (d.inverted ? ' · ⇅' : '') + optionsText(d);
@@ -1189,7 +1214,12 @@ function updateIoForm() {
   $('#ioTypeHelp').textContent = d ? '' : t(type + 'Help');
   $('#ioNumberField').hidden = !(d && d.number);
   if (d && d.number) $('#ioNumberLabel').textContent = d.number;
-  $('#ioPinLabel').textContent = type === 'sht4x' ? t('pinSda') : t('pin');
+  $('#ioNumber2Field').hidden = !(d && d.number2);
+  if (d && d.number2) $('#ioNumber2Label').textContent = d.number2;
+  if (d && !d.number && !d.number2 && d.description) $('#ioTypeHelp').textContent = d.description;
+  $('#ioPinLabel').textContent = ['sht4x', 'scd4x', 'bh1750', 'bme280'].includes(type) ? t('pinSda')
+    : type === 'cover' ? 'Up (opens)' : d && d.analog ? 'Analog pin (ADC1)' : t('pin');
+  $('#ioPin2Label').textContent = type === 'cover' ? 'Down (closes)' : 'SCL';
   $('#ioPin2Field').hidden = type !== 'sht4x' && !(d && d.pins === 2);
   $('#ioPinField').hidden = isBle(type) || (d && d.pins === 0);
   $('#ioMacField').hidden = !isBle(type);
@@ -1260,6 +1290,7 @@ function ioEdit(index) {
   $('#ioInverted').checked = d.inverted;
   $('#ioMac').value = d.mac || '';
   $('#ioNumber').value = d.number || 0;
+  $('#ioNumber2').value = d.number2 || 0;
   $('#ioCode').value = d.code || '';
   $('#ioPower').value = d.power || 'off';
   $('#ioOffAfter').value = d.off_after || 0;
@@ -1275,6 +1306,17 @@ function ioEdit(index) {
 async function ioRemove(index, name) {
   if (!await deviceDecision(t('confirmRemove', name), t('remove'))) return;
   await run(`io clear ${index}`);
+  refresh();
+}
+
+async function coverMove(index, how) {
+  await run(`cover ${index} ${how}`);
+  refresh();
+}
+async function setpointStep(index, step) {
+  const r = state.io.slots[index];
+  const now = r && r.setpoint !== undefined ? r.setpoint : 20;
+  await run(`setpoint ${index} ${Math.min(30, Math.max(7, now + step)).toFixed(1)}`);
   refresh();
 }
 
@@ -1305,7 +1347,8 @@ $('#ioForm').onsubmit = async e => {
   const name = $('#ioName').value.trim().replace(/\s+/g, ' ') || t(type);
   const d = driverOf(type);
   const pins = d ? [d.pins > 0 ? $('#ioPin').value : null, d.pins > 1 ? $('#ioPin2').value : null,
-      d.number ? `n=${+$('#ioNumber').value || 0}` : null].filter(x => x !== null).join(' ')
+      d.number ? `n=${+$('#ioNumber').value || 0}` : null,
+      d.number2 ? `n2=${+$('#ioNumber2').value || 0}` : null].filter(x => x !== null).join(' ')
     : isBle(type) ? $('#ioMac').value.trim() : type === 'sht4x' ? `${$('#ioPin').value} ${$('#ioPin2').value}`
     : isIr(type) ? `${$('#ioPin').value} ${$('#ioCode').value.trim()}` : $('#ioPin').value;
   const inverted = $('#ioInverted').checked && !$('#ioInvertedRow').hidden;

@@ -85,10 +85,42 @@ MEASUREMENT_DRIVERS = {
     "pulse_meter": {"type": "pulse_meter", "title": "Energy pulse meter", "matter": "electrical", "pins": 1,
                     "number": "Pulses per kWh", "description": "Optical or isolated S0 pulse input. Default: 1000 pulses/kWh."},
 }
+# More device types (main/extra_types.cpp), from generic 0.1.38. A second
+# setting ("number2") where a type has one.
+EXTRA_DRIVERS = {
+    "water_leak": {"type": "water_leak", "title": "Water leak sensor", "matter": "leak", "pins": 1, "number": None,
+                   "description": "A probe or leak module that pulls the pin to ground when wet. Shown as a water leak detector."},
+    "rain_sensor": {"type": "rain_sensor", "title": "Rain sensor", "matter": "rain", "pins": 1, "number": None,
+                    "description": "A rain module's digital output (low when wet). Shown as a rain sensor."},
+    "freeze_alarm": {"type": "freeze_alarm", "title": "Freeze alarm", "matter": "freeze", "pins": 1, "number": None,
+                     "description": "A frost thermostat or switch that closes to ground when cold. Shown as a water freeze detector."},
+    "bh1750": {"type": "bh1750", "title": "Light sensor (BH1750)", "matter": "light", "pins": 2, "number": None,
+               "description": "I2C light sensor in lux. Pin is SDA and pin2 is SCL."},
+    "bme280": {"type": "bme280", "title": "Weather sensor (BME280)", "matter": "weather", "pins": 2, "number": None,
+               "description": "I2C temperature, humidity and air pressure (a BMP280 without humidity). Pin is SDA and pin2 is SCL."},
+    "soil_moisture": {"type": "soil_moisture", "title": "Soil moisture sensor", "matter": "soil", "pins": 1,
+                      "number": "Reading when dry", "number2": "Reading in water", "analog": True,
+                      "description": "A capacitive soil sensor on an analog (ADC1) pin. Defaults 2800 dry and 1200 in water."},
+    "cover": {"type": "cover", "title": "Blind or curtain", "matter": "cover", "pins": 2, "number": "Travel time (s)",
+              "description": "A blind or curtain motor on two relays: pin opens (up), pin2 closes (down). Default travel time 20 s."},
+    "fan": {"type": "fan", "title": "Fan", "matter": "fan", "pins": 1, "number": None,
+            "description": "A fan on a relay, on or off."},
+    "fan_speed": {"type": "fan_speed", "title": "Fan with speed (PWM)", "matter": "fan", "pins": 1, "number": None,
+                  "description": "A fan's speed by 25 kHz PWM (a 4-pin PC fan, or a MOSFET)."},
+    "valve": {"type": "valve", "title": "Water valve", "matter": "valve", "pins": 1, "number": None,
+              "description": "A water valve on a relay. Off after closes it by itself."},
+    "thermostat": {"type": "thermostat", "title": "Thermostat (heating)", "matter": "thermostat", "pins": 1,
+                   "number": "Temperature from connection", "number2": "Margin (0.1 °C)",
+                   "description": "A heater relay the device switches from another connection's temperature. Margin default 0.5 °C."},
+}
+# Analog pins (ADC1) per chip, for an analog type
+ADC1_PINS = {"esp32": {32, 33, 34, 35, 36, 37, 38, 39}, "esp32s3": set(range(1, 11)), "esp32c3": {0, 1, 2, 3, 4},
+             "esp32c5": {1, 2, 3, 4, 5, 6}, "esp32c6": {0, 1, 2, 3, 4, 5, 6}}
 BUILTIN_DRIVERS.update(LED_STRIPS)
 BUILTIN_DRIVERS.update(MEASUREMENT_DRIVERS)
+BUILTIN_DRIVERS.update(EXTRA_DRIVERS)
 # What a type is in Matter when it is an output
-OUTPUT_MATTER = ("on_off", "dimmable", "color")
+OUTPUT_MATTER = ("on_off", "dimmable", "color", "fan", "valve")
 # Options that work on the device itself (io.cpp): what an output does at
 # power-on and after how many seconds it switches off; the output an input
 # switches (a button toggles it, a contact, motion or presence sets it)
@@ -717,7 +749,7 @@ def check(spec):
     for c in connections:
         if not isinstance(c, dict):
             raise SpecError("connections: each one is a mapping")
-        unknown = set(c) - {"slot", "type", "pin", "scl", "pin2", "name", "inverted", "code", "mac", "number",
+        unknown = set(c) - {"slot", "type", "pin", "scl", "pin2", "name", "inverted", "code", "mac", "number", "number2",
                             "power", "off_after", "controls", "group"}
         if unknown:
             raise SpecError(f"connections: unknown “{sorted(unknown)[0]}”")
@@ -735,6 +767,13 @@ def check(spec):
                     raise SpecError(f"connection {slot}: number 0-65535 ({driver['number']})")
             elif "number" in c:
                 raise SpecError(f"connection {slot}: {kind} takes no number")
+        number2 = 0
+        if driver is not None and driver.get("number2"):
+            number2 = c.get("number2", 0)
+            if not isinstance(number2, int) or not 0 <= number2 <= 65535:
+                raise SpecError(f"connection {slot}: number2 0-65535 ({driver['number2']})")
+        elif "number2" in c:
+            raise SpecError(f"connection {slot}: {kind} takes no number2")
         code = mac = ""
         if kind in BLE_TYPES:
             mac = str(c.get("mac") or "")
@@ -758,12 +797,15 @@ def check(spec):
             if pin not in (SAFE_PINS_ESP32 if board == "esp32" else SAFE_PINS) or (pin in pins and not shared):
                 raise SpecError(f"connection {slot}: pin {pin} is not usable or already in use")
             pins.add(pin)
+        if driver is not None and driver.get("analog") and used and used[0] not in ADC1_PINS.get(board.replace("-", ""), set()):
+            raise SpecError(f"connection {slot}: pin {used[0]} is not an analog (ADC1) pin on {board}")
         if kind in IR_TYPES and len({x["pin"] for x in clean if x["type"] == kind} | {c.get("pin")}) > 2:
             raise SpecError(f"connection {slot}: at most 2 pins for {kind}")
         if kind == "sht4x" and any(x.get("type") == "sht4x" for x in clean):
             raise SpecError("only one SHT4x")
         is_output = kind in OUTPUT_TYPES or (driver is not None and driver["matter"] in OUTPUT_MATTER)
-        can_control = kind in CONTROL_TYPES or (driver is not None and driver["matter"] in ("button", "contact", "occupancy"))
+        can_control = kind in CONTROL_TYPES or (driver is not None and driver["matter"] in
+                                                 ("button", "contact", "occupancy", "leak", "rain", "freeze"))
         options = {}
         if "power" in c or "off_after" in c:
             if not is_output:
@@ -800,7 +842,8 @@ def check(spec):
         clean.append({"slot": slot, "type": kind, "pin": c.get("pin", 0) if used else 0,
                       "scl": second, "inverted": bool(c.get("inverted", False)), "name": label,
                       **({"code": code} if code else {}), **({"mac": mac} if mac else {}),
-                      **({"number": number} if driver is not None and driver.get("number") else {}), **options})
+                      **({"number": number} if driver is not None and driver.get("number") else {}),
+                      **({"number2": number2} if driver is not None and driver.get("number2") else {}), **options})
     groups = []
     for c in sorted(clean, key=lambda x: x["slot"]):
         if c.get("group") and c["group"] not in groups:
@@ -838,14 +881,16 @@ def check(spec):
             "requires": requires, "network": BOARD_CAPS[board]["network"][0],
             "components": [{"source": d["source"], "type": d["type"], "path": d["path"]} for d in components],
             # The firmware's own types a config uses (LED strips), so editors know them as they know a component's
-            "drivers": [{k: d[k] for k in ("type", "title", "description", "matter", "pins", "number")}
-                        for d in components + [BUILTIN_DRIVERS[t] for t in sorted({c["type"] for c in clean} & (LED_STRIPS.keys() | MEASUREMENT_DRIVERS.keys()))]]}
+            "drivers": [{k: d[k] for k in ("type", "title", "description", "matter", "pins", "number", "number2", "analog") if k in d}
+                        for d in components + [BUILTIN_DRIVERS[t] for t in sorted({c["type"] for c in clean} &
+                                                                                (LED_STRIPS.keys() | MEASUREMENT_DRIVERS.keys() | EXTRA_DRIVERS.keys()))]]}
 
 
 # ---------------------------------------------------------------- components
 
 COMPONENT_TYPE = re.compile(r"^[a-z][a-z0-9_]{1,23}$")
-MATTER_KINDS = {"on_off", "dimmable", "button", "contact", "occupancy", "climate", "color", "air_quality", "electrical"}
+MATTER_KINDS = {"on_off", "dimmable", "button", "contact", "occupancy", "climate", "color", "air_quality", "electrical",
+                "leak", "rain", "freeze", "light", "weather", "soil", "cover", "fan", "valve", "thermostat"}
 GITHUB_SOURCE = re.compile(r"^github:([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)((?:/[A-Za-z0-9._-]+)*)@([A-Za-z0-9._/-]+)$")
 
 
@@ -928,7 +973,7 @@ def spec_header(spec):
         rows.append(f'    {{{c["slot"]}, "{c["type"]}", {c["pin"]}, {c["scl"]}, {"true" if c["inverted"] else "false"}, '
                     f'"{c["name"]}", "{c.get("code", "")}", "{c.get("mac", "")}", {c.get("number", 0)}, '
                     f'{POWER_MODES.index(c.get("power", "off"))}, {c.get("off_after", 0)}, {c.get("controls", -1)}, '
-                    f'{groups.index(c["group"]) + 1 if c.get("group") else 0}}},')
+                    f'{groups.index(c["group"]) + 1 if c.get("group") else 0}, {c.get("number2", 0)}}},')
     return "\n".join([
         "// Generated by tools/mb_generate.py from main/spec.yaml: do not edit.",
         "#pragma once",
@@ -951,6 +996,7 @@ def spec_header(spec):
         "    int off_after;     // seconds until an output switches itself off (0: never)",
         "    int controls;      // the output this input switches (-1: none)",
         "    int group;         // 1-4: one device with the others of its group (0: none)",
+        "    int number2;       // the second setting of a type that has one",
         "};",
         "",
         "// The rules, as \"<id> <rule set options>\" for the firmware",
@@ -961,7 +1007,7 @@ def spec_header(spec):
         "",
         f"constexpr int SPEC_CONNECTION_COUNT = {len(spec['connections'])};",
         f"constexpr SpecConnection SPEC_CONNECTIONS[{max(len(spec['connections']), 1)}] = {{",
-        *(rows or ['    {-1, "", 0, 0, false, "", "", "", 0, 0, 0, -1},']),
+        *(rows or ['    {-1, "", 0, 0, false, "", "", "", 0, 0, 0, -1, 0, 0},']),
         "};",
         "",
     ])

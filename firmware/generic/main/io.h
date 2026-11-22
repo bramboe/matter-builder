@@ -84,11 +84,19 @@ void switch_output(int index, bool on, uint8_t level);
 // The colour of a colour light (a type whose Matter kind is color)
 void set_color(int index, const Color& color);
 
-// Every output off, before a restart
+// A blind or curtain (Matter kind cover): -1 opens, 1 closes, 0 stops
+void move(int index, int direction);
+// A thermostat's heater output (Matter kind thermostat), switched by the device itself
+void set_heating(int index, bool on);
+// What a type is in Matter as a number (io::Matter), -1 for the built-in types
+int kind_of(Type type);
+
+// Every output off, before a restart (blinds stop, heaters go off)
 void stop_outputs();
 
 // What a connection is in Matter, for built-in and component types alike
-// (0: on/off, 1: dimmable, 2: button, 3: contact, 4: occupancy, 5: climate, 6: color, -1: none)
+// (0: on/off, 1: dimmable, 2: button, 3: contact, 4: occupancy, 5: climate, 6: color, the others as in
+// io::Matter; -1: none)
 int matter_of(int index);
 
 // The generated registry (main/components_registry.cpp), before start()

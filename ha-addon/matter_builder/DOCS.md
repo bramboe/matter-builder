@@ -264,6 +264,27 @@ connections:
   any output. Infrared sending and LED strips share the chip's RMT channels
   (the ESP32-C6 has two). Power the strip from its own supply.
 
+- **More device types** (generic 0.1.38 and newer), each its own Matter
+  device type:
+  - `water_leak`, `rain_sensor`, `freeze_alarm`: an input that is pulled to
+    ground when wet or cold, shown as a Water Leak, Rain or Water Freeze
+    Detector. They can switch an output (`controls`) and trigger rules.
+  - `bh1750` (light in lux) and `bme280` (temperature, humidity and air
+    pressure; a BMP280 has no humidity) on two pins, SDA and SCL (`pin2`).
+  - `soil_moisture`: a capacitive soil sensor on an analog (ADC1) pin.
+    `number` is its raw reading in dry air, `number2` in water (0: 2800 and 1200).
+  - `cover`: a blind or curtain motor on two relays, `pin` up and `pin2`
+    down, never both at once. `number` is the travel time in seconds (0: 20);
+    the position is counted from it, and at fully open or closed it runs a
+    second longer. The page and controllers move it to any position.
+  - `fan` (on a relay) and `fan_speed` (25 kHz PWM, in percent).
+  - `valve`: a water valve on a relay; `off_after` closes it by itself.
+  - `thermostat`: a heater relay the device switches itself from the
+    temperature of another connection (`number`: that connection). It heats
+    below the set temperature minus the margin (`number2`, tenths of a
+    degree, 0: 0.5 °C) and stops at it. Without a temperature for 15 minutes
+    the heater goes off.
+
 - **IR** (NEC codes, written `nec:<address>:<command>`): an IR
   LED through a transistor sends a code (a switch that turns itself off), an
   IR receiver turns a code into a button press. Several codes may share one

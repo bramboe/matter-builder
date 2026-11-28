@@ -19,7 +19,7 @@ set(EXTRA_COMPONENT_DIRS
 # the version the device reports: an update is only taken when it is higher.
 set(PROJECT_VER "1.0.44")
 set(MB_BRIDGE_VERSION_TEXT "${PROJECT_VER}")
-set(PROJECT_VER_NUMBER 143)
+set(PROJECT_VER_NUMBER 144)
 # These settings are embedded alongside the version and source revision.
 set(MB_BRIDGE_KEEPALIVE_MS 25000 CACHE STRING "BLE keep-alive interval")
 set(MB_BRIDGE_LIGHT 1 CACHE STRING "Enable the under-bed light command")

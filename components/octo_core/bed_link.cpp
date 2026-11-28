@@ -1265,7 +1265,7 @@ std::string features_text(int index) {
             case octo::FEATURE_LIGHT_RGBWI: name = " LIGHT_RGBWI (colour + intensity)"; break;
             default: name = " unknown"; break;
         }
-        char type[8] = "-";
+        char type[12] = "-";
         if (entry.value_type >= 0) {
             std::snprintf(type, sizeof(type), "0x%02x", entry.value_type);
         }

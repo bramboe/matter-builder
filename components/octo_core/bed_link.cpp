@@ -123,6 +123,15 @@ struct Bed {
     bool has_light = false;
     bool has_rgbw = false;
     bool has_synchro = false;
+    // Every entry of the latest feature list as received, for 'caps'
+    static constexpr int FEATURE_LOG_SIZE = 12;
+    struct FeatureEntry {
+        uint32_t id;
+        int value_type;  // -1: none
+        uint8_t value_len;
+        uint8_t value[8];
+    } feature_log[FEATURE_LOG_SIZE] = {};
+    int feature_log_used = 0;
 
     // Motion: one run per motor, driven by motion_tick
     Run head_run;
@@ -236,6 +245,31 @@ __attribute__((format(printf, 2, 3))) void appendf(std::string& out, const char*
 
 // Recent connection events, readable over the network for the stability test
 constexpr int EVENT_LOG_SIZE = 32;
+
+// Recent notifications from the beds except the keep-alive acks, so a
+// diagnostic command can show what a bed answered to it ('caps', 'raw')
+constexpr int NOTICE_LOG_SIZE = 16;
+constexpr size_t NOTICE_MAX_BYTES = 40;
+struct Notice {
+    uint32_t seq;
+    int bed;
+    int64_t us;
+    uint8_t len;  // bytes kept; the notification may have been longer
+    uint16_t full_len;
+    uint8_t data[NOTICE_MAX_BYTES];
+};
+Notice notice_log[NOTICE_LOG_SIZE] = {};
+uint32_t notice_seq = 0;
+
+void log_notice(int bed, const uint8_t* data, size_t len) {
+    Notice& notice = notice_log[notice_seq % NOTICE_LOG_SIZE];
+    notice.seq = ++notice_seq;
+    notice.bed = bed;
+    notice.us = now_us();
+    notice.full_len = static_cast<uint16_t>(len);
+    notice.len = static_cast<uint8_t>(len < NOTICE_MAX_BYTES ? len : NOTICE_MAX_BYTES);
+    std::memcpy(notice.data, data, notice.len);
+}
 char event_log[EVENT_LOG_SIZE][96];
 int event_next = 0;
 
@@ -623,6 +657,14 @@ void on_feature(Bed& bed, const octo::Bytes& data) {
     if (!feature) {
         return;
     }
+    if (feature->id != octo::FEATURE_END && bed.feature_log_used < Bed::FEATURE_LOG_SIZE) {
+        auto& entry = bed.feature_log[bed.feature_log_used++];
+        entry.id = feature->id;
+        entry.value_type = feature->value_type ? *feature->value_type : -1;
+        entry.value_len = static_cast<uint8_t>(feature->value.size() < sizeof(entry.value) ? feature->value.size()
+                                                                                            : sizeof(entry.value));
+        std::memcpy(entry.value, feature->value.data(), entry.value_len);
+    }
     switch (feature->id) {
         case octo::FEATURE_END:
             bed.features_done = true;
@@ -643,6 +685,9 @@ void on_feature(Bed& bed, const octo::Bytes& data) {
 }
 
 void on_notify(Bed& bed, const uint8_t* data, size_t len) {
+    if (!octo::is_pin_accepted(data, len)) {
+        log_notice(index_of(&bed), data, len);
+    }
     if (octo::is_pin_accepted(data, len)) {
         // Also the bed's answer to every keep-alive
         bed.last_ack_us = now_us();
@@ -1143,6 +1188,102 @@ bool light(int index, bool on) {
         return false;
     }
     return MB_BRIDGE_LIGHT && write(beds[index], octo::light(on));
+}
+
+// ------------------------------------------------------------------ diagnostics
+
+namespace {
+bool ready(int index) { return index >= 0 && index < MAX_BEDS && beds[index].state == State::Ready; }
+}  // namespace
+
+bool light_value(int index, uint8_t value) {
+    return ready(index) && MB_BRIDGE_LIGHT && write(beds[index], octo::light_value(value));
+}
+
+bool light_rgbw(int index, uint8_t r, uint8_t g, uint8_t b, uint8_t w, uint8_t intensity) {
+    return ready(index) && MB_BRIDGE_LIGHT && write(beds[index], octo::light_rgbw(r, g, b, w, 0x05, intensity));
+}
+
+std::string system_write(int index, uint8_t c1, const std::vector<uint8_t>& data) {
+    if (!ready(index)) {
+        return "";
+    }
+    const octo::Bytes packet = octo::build_packet({0x20, c1}, data);
+    if (octo::is_pin_packet(packet.data(), packet.size()) || !write(beds[index], packet)) {
+        return "";
+    }
+    return hex(packet.data(), packet.size());
+}
+
+bool refresh_features(int index) {
+    if (!ready(index)) {
+        return false;
+    }
+    Bed& bed = beds[index];
+    bed.features_done = false;
+    bed.feature_log_used = 0;
+    bed.motor_count = -1;
+    bed.memory_slots = 0;
+    bed.has_light = bed.has_rgbw = bed.has_synchro = false;
+    return write(bed, octo::get_features());
+}
+
+uint32_t notice_mark() { return notice_seq; }
+
+std::string notices_text(int index, uint32_t since) {
+    const int64_t now = now_us();
+    std::string out;
+    for (int i = 0; i < NOTICE_LOG_SIZE; ++i) {
+        const Notice& notice = notice_log[(notice_seq + i) % NOTICE_LOG_SIZE];
+        if (notice.seq == 0 || notice.seq <= since || (index >= 0 && notice.bed != index)) {
+            continue;
+        }
+        appendf(out, "    <- %s%s  (%" PRId64 " ms ago)\n", hex(notice.data, notice.len).c_str(),
+                notice.len < notice.full_len ? "..." : "", (now - notice.us) / 1000);
+    }
+    return out;
+}
+
+std::string features_text(int index) {
+    if (index < 0 || index >= MAX_BEDS || !beds[index].configured) {
+        return "bed not configured\n";
+    }
+    const Bed& bed = beds[index];
+    std::string out;
+    appendf(out, "bed %d '%s': %s, feature list %s\n", index, bed.name, state_name(bed.state),
+            bed.features_done ? "complete" : "not (yet) complete");
+    for (int i = 0; i < bed.feature_log_used; ++i) {
+        const auto& entry = bed.feature_log[i];
+        const char* name = "";
+        switch (entry.id) {
+            case octo::FEATURE_MOTORCOUNT: name = " motor count"; break;
+            case octo::FEATURE_MEMCOUNT: name = " memory presets"; break;
+            case octo::FEATURE_PIN: name = " PIN"; break;
+            case 0x000004: name = " memory info"; break;
+            case octo::FEATURE_SYNCHRO: name = " synchro"; break;
+            case octo::FEATURE_LIGHT: name = " LIGHT (on/off)"; break;
+            case octo::FEATURE_LIGHT_RGBWI: name = " LIGHT_RGBWI (colour + intensity)"; break;
+            default: name = " unknown"; break;
+        }
+        char type[8] = "-";
+        if (entry.value_type >= 0) {
+            std::snprintf(type, sizeof(type), "0x%02x", entry.value_type);
+        }
+        appendf(out, "  0x%06" PRIx32 "%s: type=%s value=%s\n", entry.id, name, type,
+                hex(entry.value, entry.value_len).c_str());
+    }
+    if (bed.features_done) {
+        if (bed.has_rgbw) {
+            appendf(out, "  => dimming likely: try 'light %d rgbw 0 0 0 255 <intensity>'\n", index);
+        } else if (bed.has_light) {
+            appendf(out, "  => on/off light only; 'light %d level <0-255>' is a long shot\n", index);
+        } else {
+            out += "  => no light feature reported\n";
+        }
+    }
+    out += "  recent notifications:\n";
+    out += notices_text(index, 0);
+    return out;
 }
 
 bool set_travel(int index, Part part, float seconds) {

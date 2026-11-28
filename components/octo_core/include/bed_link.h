@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace bed_link {
 
@@ -84,6 +85,22 @@ uint32_t move(int index, Part part, bool up, float seconds);
 bool stop(int index, Part part = Part::Both);
 void stop_all();
 bool light(int index, bool on);
+
+// Diagnostics: finding out whether a bed's light dims. Host task.
+// CAP_LIGHT write with any value in the last byte (on = 1, off = 0)
+bool light_value(int index, uint8_t value);
+// CAP_LIGHT_RGBWI write (beds that report feature 0x000104)
+bool light_rgbw(int index, uint8_t r, uint8_t g, uint8_t b, uint8_t w, uint8_t intensity);
+// Any system command 0x20 <c1> with data; returns the packet sent as hex, or
+// "" when the bed is not ready. The PIN command is refused.
+std::string system_write(int index, uint8_t c1, const std::vector<uint8_t>& data);
+// Forget the feature list and ask the bed again (0x20 0x71)
+bool refresh_features(int index);
+// The bed's feature list as received, the conclusion, recent notifications
+std::string features_text(int index);
+// Notifications received after a mark (index -1: every bed), keep-alive acks left out
+uint32_t notice_mark();
+std::string notices_text(int index, uint32_t since);
 
 // Travel time of one motor (Head or Feet), clamped and stored in NVS.
 bool set_travel(int index, Part part, float seconds);

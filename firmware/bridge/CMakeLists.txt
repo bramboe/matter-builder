@@ -17,7 +17,7 @@ set(EXTRA_COMPONENT_DIRS
 # Shown to controllers as the software version. PROJECT_VER_NUMBER goes into
 # the Matter OTA image header and must equal CONFIG_DEVICE_SOFTWARE_VERSION_NUMBER,
 # the version the device reports: an update is only taken when it is higher.
-set(PROJECT_VER "1.0.43")
+set(PROJECT_VER "1.0.44")
 set(MB_BRIDGE_VERSION_TEXT "${PROJECT_VER}")
 set(PROJECT_VER_NUMBER 143)
 # These settings are embedded alongside the version and source revision.

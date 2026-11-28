@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 #include "bed_link.h"
 #include "commands.h"
@@ -192,15 +194,133 @@ std::string cmd_stop(const Args& args) {
     return ok ? "stopped\n" : "bed not connected\n";
 }
 
-std::string cmd_light(const Args& args) {
-    int index;
-    if (args.size() != 3 || !parse_index(args[1], index) || (args[2] != "on" && args[2] != "off")) {
-        return "usage: light <0|1> <on|off>\n";
+// A byte 0-255 in decimal or 0x-hex
+bool parse_byte(const std::string& text, uint8_t& value) {
+    char* end = nullptr;
+    long number = std::strtol(text.c_str(), &end, 0);
+    if (text.empty() || *end != '\0' || number < 0 || number > 255) {
+        return false;
     }
-    const bool on = args[2] == "on";
+    value = static_cast<uint8_t>(number);
+    return true;
+}
+
+// Hex bytes, with or without spaces between them ("000102" or "00 01 02")
+bool parse_hex(const Args& args, size_t first, std::vector<uint8_t>& out) {
+    std::string digits;
+    for (size_t i = first; i < args.size(); ++i) {
+        digits += args[i];
+    }
+    if (digits.size() % 2 != 0) {
+        return false;
+    }
+    for (size_t i = 0; i < digits.size(); i += 2) {
+        char* end = nullptr;
+        const std::string pair = digits.substr(i, 2);
+        long value = std::strtol(pair.c_str(), &end, 16);
+        if (*end != '\0') {
+            return false;
+        }
+        out.push_back(static_cast<uint8_t>(value));
+    }
+    return true;
+}
+
+// The bed's answers to a diagnostic write: wait a moment, then list what came in
+std::string answers_since(int index, uint32_t mark) {
+    vTaskDelay(pdMS_TO_TICKS(800));
+    std::string out;
+    bed_link::run_in_host([&] { out = bed_link::notices_text(index, mark); });
+    return out.empty() ? "  (no answer from the bed)\n" : out;
+}
+
+std::string cmd_light(const Args& args) {
+    constexpr const char* usage =
+        "usage: light <0|1> <on|off>\n"
+        "       light <0|1> level <0-255>\n"
+        "       light <0|1> rgbw <r> <g> <b> <w> [intensity]\n";
+    int index;
+    if (args.size() < 3 || !parse_index(args[1], index)) {
+        return usage;
+    }
+    if (args.size() == 3 && (args[2] == "on" || args[2] == "off")) {
+        const bool on = args[2] == "on";
+        bool ok = false;
+        bed_link::run_in_host([&] { ok = bed_link::light(index, on); });
+        return ok ? "ok\n" : "bed not ready\n";
+    }
+    uint32_t mark = 0;
     bool ok = false;
-    bed_link::run_in_host([&] { ok = bed_link::light(index, on); });
-    return ok ? "ok\n" : "bed not ready\n";
+    if (args[2] == "level" && args.size() == 4) {
+        uint8_t value;
+        if (!parse_byte(args[3], value)) {
+            return usage;
+        }
+        bed_link::run_in_host([&] {
+            mark = bed_link::notice_mark();
+            ok = bed_link::light_value(index, value);
+        });
+    } else if (args[2] == "rgbw" && (args.size() == 7 || args.size() == 8)) {
+        uint8_t v[5] = {0, 0, 0, 0, 0xFF};
+        for (size_t i = 3; i < args.size(); ++i) {
+            if (!parse_byte(args[i], v[i - 3])) {
+                return usage;
+            }
+        }
+        bed_link::run_in_host([&] {
+            mark = bed_link::notice_mark();
+            ok = bed_link::light_rgbw(index, v[0], v[1], v[2], v[3], v[4]);
+        });
+    } else {
+        return usage;
+    }
+    if (!ok) {
+        return "bed not ready\n";
+    }
+    return "sent; the bed answered:\n" + answers_since(index, mark);
+}
+
+std::string cmd_caps(const Args& args) {
+    int index;
+    if ((args.size() != 2 && args.size() != 3) || !parse_index(args[1], index) ||
+        (args.size() == 3 && args[2] != "refresh")) {
+        return "usage: caps <0|1> [refresh]\n";
+    }
+    if (args.size() == 3) {
+        bool ok = false;
+        bed_link::run_in_host([&] { ok = bed_link::refresh_features(index); });
+        if (!ok) {
+            return "bed not ready\n";
+        }
+        vTaskDelay(pdMS_TO_TICKS(1500));  // the list comes in as several notifications
+    }
+    std::string out;
+    bed_link::run_in_host([&] { out = bed_link::features_text(index); });
+    return out;
+}
+
+std::string cmd_raw(const Args& args) {
+    constexpr const char* usage =
+        "usage: raw <0|1> <cmd> [data hex]   sends system command 0x20 <cmd>, e.g. 'raw 0 72 0001020101010101'\n";
+    int index;
+    uint8_t c1;
+    std::vector<uint8_t> data;
+    if (args.size() < 3 || !parse_index(args[1], index) || !parse_byte(args[2].rfind("0x", 0) == 0 ? args[2] : "0x" + args[2], c1) || !parse_hex(args, 3, data)) {
+        return usage;
+    }
+    if (c1 == 0x43) {
+        return "the PIN command is not sent this way; use 'bed set'\n";
+    }
+    std::string sent;
+    uint32_t mark = 0;
+    bed_link::run_in_host([&] {
+        mark = bed_link::notice_mark();
+        sent = bed_link::system_write(index, c1, data);
+    });
+    if (sent.empty()) {
+        return "bed not ready\n";
+    }
+    return "-> " + sent + "\nthe bed answered:\n" + answers_since(index, mark);
 }
 
 std::string cmd_status(const Args&) {
@@ -283,7 +403,15 @@ void register_all() {
                 cmd_bed);
     add_command("move", "move <0|1> <head|legs|both> <up|down> <seconds>\n", cmd_move);
     add_command("stop", "stop <0|1>                              stop the motors\n", cmd_stop);
-    add_command("light", "light <0|1> <on|off>                    under-bed light\n", cmd_light);
+    add_command("light",
+                "light <0|1> <on|off>                    under-bed light\n"
+                "light <0|1> level <0-255>               diagnostics: light write with another value\n"
+                "light <0|1> rgbw <r> <g> <b> <w> [i]    diagnostics: colour light, i = intensity\n",
+                cmd_light);
+    add_command("caps",
+                "caps <0|1> [refresh]                    the bed's feature list (refresh: ask again)\n",
+                cmd_caps);
+    add_command("raw", "raw <0|1> <cmd> [hex]                   diagnostics: system command 0x20 <cmd>\n", cmd_raw);
     add_command("travel", "travel <0|1> <head|legs> <seconds>      full travel time of a motor\n", cmd_travel);
     add_command("calibrate",
                 "calibrate <0|1> <head|legs>             raise from flat; then 'calibrate <0|1> stop' at the top\n",

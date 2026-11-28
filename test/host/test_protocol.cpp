@@ -144,6 +144,24 @@ static void test_notifications() {
     check(!is_pin_accepted(NOTIFY_PIN_REJECTED, sizeof(NOTIFY_PIN_REJECTED)), "rejected is not accepted");
 }
 
+// The diagnostic light writes: same layout as the captured commands, other values
+static void test_light_diagnostics() {
+    check(octo::light_value(0x01) == octo::light(true), "light_value(1) == light on");
+    check(octo::light_value(0x00) == octo::light(false), "light_value(0) == light off");
+    check(octo::light_rgbw(10, 20, 30, 40, 0x05, 0xFF) == octo::light_rgbw(10, 20, 30, 40), "rgbw default intensity");
+    for (int value = 0; value < 256; ++value) {
+        const Bytes packet = octo::light_value(static_cast<uint8_t>(value));
+        auto parsed = octo::parse_packet(packet.data(), packet.size());
+        check(parsed && parsed->command == octo::CMD_SYSTEM_SET_CAPS && parsed->data.size() == 8 &&
+                  parsed->data[7] == value,
+              "light_value round trip " + std::to_string(value));
+        const Bytes rgbw = octo::light_rgbw(0, 0, 0, 255, 0x05, static_cast<uint8_t>(value));
+        auto parsed_rgbw = octo::parse_packet(rgbw.data(), rgbw.size());
+        check(parsed_rgbw && parsed_rgbw->data.size() == 12 && parsed_rgbw->data[11] == value,
+              "rgbw intensity round trip " + std::to_string(value));
+    }
+}
+
 int main() {
     test_build();
     test_parse();
@@ -151,6 +169,7 @@ int main() {
     test_pins();
     test_named();
     test_notifications();
+    test_light_diagnostics();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

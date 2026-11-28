@@ -176,14 +176,15 @@ Bytes motor_down(uint8_t motor_mask) { return build_packet(CMD_MOTOR_DOWN, {moto
 Bytes motor_stop() { return build_packet(CMD_MOTOR_STOP); }
 
 // Capability write to CAP_LIGHT; values from packet captures
-Bytes light(bool on) {
-    return build_packet(CMD_SYSTEM_SET_CAPS,
-                        {0x00, 0x01, 0x02, 0x01, 0x01, 0x01, 0x01, static_cast<uint8_t>(on ? 0x01 : 0x00)});
+Bytes light(bool on) { return light_value(on ? 0x01 : 0x00); }
+
+Bytes light_value(uint8_t value) {
+    return build_packet(CMD_SYSTEM_SET_CAPS, {0x00, 0x01, 0x02, 0x01, 0x01, 0x01, 0x01, value});
 }
 
-Bytes light_rgbw(uint8_t r, uint8_t g, uint8_t b, uint8_t w, uint8_t value_type) {
+Bytes light_rgbw(uint8_t r, uint8_t g, uint8_t b, uint8_t w, uint8_t value_type, uint8_t intensity) {
     return build_packet(CMD_SYSTEM_SET_CAPS,
-                        {0x00, 0x01, 0x04, 0x00, 0x01, 0x01, value_type, r, g, b, w, 0xFF});
+                        {0x00, 0x01, 0x04, 0x00, 0x01, 0x01, value_type, r, g, b, w, intensity});
 }
 
 Bytes get_features() { return build_packet(CMD_SYSTEM_GET_CAPS); }

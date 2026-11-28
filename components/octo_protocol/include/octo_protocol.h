@@ -120,7 +120,11 @@ Bytes motor_up(uint8_t motor_mask);
 Bytes motor_down(uint8_t motor_mask);
 Bytes motor_stop();
 Bytes light(bool on);
-Bytes light_rgbw(uint8_t r, uint8_t g, uint8_t b, uint8_t w, uint8_t value_type = 0x05);
+// CAP_LIGHT write with any value in the last byte: light(on) sends 0x01/0x00.
+// Other values are for finding out whether a bed dims (diagnostics).
+Bytes light_value(uint8_t value);
+// CAP_LIGHT_RGBWI write; the last byte is the intensity (0xFF in captures).
+Bytes light_rgbw(uint8_t r, uint8_t g, uint8_t b, uint8_t w, uint8_t value_type = 0x05, uint8_t intensity = 0xFF);
 Bytes get_features();
 
 }  // namespace octo

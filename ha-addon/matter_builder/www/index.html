@@ -3500,16 +3500,16 @@ function specRow(sp) {
   const installerIssue = octoInstallerIssue(sp, true);
   return `<div class="card spec-card" data-config="${esc(sp.slug)}">
     <div class="head"><span class="ico" aria-hidden="true">${icon('recipe')}</span>
-      <div class="info"><h3>${esc(sp.name)}</h3><div class="sub">${esc(where || t('myConfigs'))}</div></div></div>
-    <div class="meta catalog-description sub ${sp.error ? 'warnText' : ''}">${esc(summary)}</div>
-    ${installerIssue ? `<div class="sub warnText">${esc(installerIssue)}</div>` : ''}
-    <div class="acts">
-      ${sp.error ? '' : `<button class="spec-use" aria-label="${t('specUse')} · ${esc(sp.name)}" onclick="useConfig('${sp.slug}')">${t('specUse')}</button>`}<span class="grow"></span>
-      <details class="more"><summary aria-label="${t('more')} · ${esc(sp.name)}">${icon('dots')}</summary><div class="pop" style="bottom:auto;top:100%">
+      <div class="info"><h3>${esc(sp.name)}</h3><div class="sub">${esc(where || t('myConfigs'))}</div></div>
+      <details class="more"><summary aria-label="${t('more')} · ${esc(sp.name)}">${icon('dots')}</summary><div class="pop">
         <button onclick="editSpec('${sp.slug}')">${t('edit')}</button>
         ${sp.error ? '' : `<button onclick="shareSpec('${sp.slug}')">${t('share')}</button>`}
         ${dev ? `<button onclick="buildSpec('${sp.slug}')" ${sp.error || !state.toolchain || state.job.running ? 'disabled' : ''}>${t('build')}</button>` : ''}
-        <button class="warn" onclick="deleteSpec('${sp.slug}')">${t('del')}</button></div></details></div></div>`;
+        <button class="warn" onclick="deleteSpec('${sp.slug}')">${t('del')}</button></div></details></div>
+    <div class="meta catalog-description sub ${sp.error ? 'warnText' : ''}">${esc(summary)}</div>
+    ${installerIssue ? `<div class="sub warnText">${esc(installerIssue)}</div>` : ''}
+    <div class="acts">
+      ${sp.error ? '' : `<button class="spec-use" aria-label="${t('specUse')} · ${esc(sp.name)}" onclick="useConfig('${sp.slug}')">${t('specUse')}</button>`}</div></div>`;
 }
 
 // A config on a new ESP32 (wizard, configured) or on a linked generic device

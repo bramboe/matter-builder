@@ -20,6 +20,6 @@ idf_component_register(
     SRCS ${srcs}
     INCLUDE_DIRS "include"
     REQUIRES ${requires}
-    EMBED_FILES "icons/favicon.png" "icons/apple-touch-icon.png"
+    EMBED_FILES "web_icons/favicon.png" "web_icons/apple-touch-icon.png"
 )
 target_compile_options(${COMPONENT_LIB} PRIVATE "-DCHIP_HAVE_CONFIG_H")

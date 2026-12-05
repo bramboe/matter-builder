@@ -71,6 +71,9 @@ a:not(.button){color:var(--primary)}
 .card .meta{margin-top:8px;display:grid;gap:2px}
 .card .acts{display:flex;flex-wrap:wrap;align-items:center;gap:2px;margin:auto -8px -6px;padding-top:10px}
 .card .acts details.more{margin-left:auto}
+.card .head details.more{margin:-6px -8px -6px -4px;align-self:center}
+.card .head details.more .pop{top:40px;bottom:auto}
+.card .head > .icon{margin:-6px -8px -6px -4px;align-self:center}
 /* The main action of a tab floats at the bottom right, as Home Assistant's own "Add device".
    The list ends with as much room as the button takes, so the last card can always scroll clear. */
 :root{--fab-gap:24px;--fab-height:48px}
@@ -1562,7 +1565,15 @@ function deviceCard(p) {
       ${what ? `<div class="sub">${esc(what)}</div>` : ''}
       ${r ? `<div class="sub device-firmware">${esc(firmware)}</div>`
         : s ? `<div class="sub mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(p.host)}">${esc(p.host)}</div>`
-        : '<span class="skel" style="width:70%;margin-top:6px"></span>'}</div>${chip}</div>
+        : '<span class="skel" style="width:70%;margin-top:6px"></span>'}</div>${chip}
+      ${updating ? `<button class="icon" disabled aria-label="${t('more')}">${icon('dots')}</button>` : `<details class="more"><summary aria-label="${t('more')}">${icon('dots')}</summary><div class="pop">
+        <button onclick="shareDevice('${p.id}')">${t('shareDevice')}</button>
+        ${state.standalone ? '' : `<button onclick="addToHa('${p.id}')" ${state.job.running ? 'disabled' : ''}>${t('addToHaBtn')}</button>`}
+        <button onclick="renameProxy('${p.id}')">${t('rename')}</button>
+        <a class="button" href="${esc(pageUrl(p.local || p.host))}" target="_blank" rel="noopener">${t('openDirect')}</a>
+        <button onclick="openDevice('${p.id}', 'info')">${t('showKey')}</button>
+        <button onclick="openDevice('${p.id}', 'firmware')">${t('firmware')}</button>
+        <button class="warn" onclick="forgetProxy('${p.id}')">${t('forget')}</button></div></details>`}</div>
     ${work && !work.queued ? `<div class="cardwork"><div class="sub">${esc(work.phase.replace(/^Update .+ with /, ''))}</div>
       <div class="track${work.pct == null ? ' indef' : ''}"><i style="width:${work.pct || 0}%"></i></div></div>` : ''}
     <div class="meta">
@@ -1578,14 +1589,6 @@ function deviceCard(p) {
       <button class="${s?.ok && !updating && !notInMatter(s) ? 'text device-primary' : 'plain'}" onclick="openDevice('${p.id}', 'connections')" ${updating ? 'disabled' : ''}>${t('editConfiguration')}</button>
       <button class="${updating ? 'text device-primary' : 'plain'}" onclick="openLogs('${p.id}')">${t('logs')}</button>
       ${updating ? '' : `<a class="button plain" href="${esc(portalUrl(p))}">${t('openPage')}</a>`}
-      ${updating ? `<button class="icon" disabled aria-label="${t('more')}">${icon('dots')}</button>` : `<details class="more"><summary aria-label="${t('more')}">${icon('dots')}</summary><div class="pop">
-        <button onclick="shareDevice('${p.id}')">${t('shareDevice')}</button>
-        ${state.standalone ? '' : `<button onclick="addToHa('${p.id}')" ${state.job.running ? 'disabled' : ''}>${t('addToHaBtn')}</button>`}
-        <button onclick="renameProxy('${p.id}')">${t('rename')}</button>
-        <a class="button" href="${esc(pageUrl(p.local || p.host))}" target="_blank" rel="noopener">${t('openDirect')}</a>
-        <button onclick="openDevice('${p.id}', 'info')">${t('showKey')}</button>
-        <button onclick="openDevice('${p.id}', 'firmware')">${t('firmware')}</button>
-        <button class="warn" onclick="forgetProxy('${p.id}')">${t('forget')}</button></div></details>`}
     </div></div>`;
 }
 

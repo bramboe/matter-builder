@@ -1568,8 +1568,8 @@ function deviceCard(p) {
     <div class="meta">
       ${s && !s.ok && !s.auth ? `<div class="sub">${t('notReachable')}</div>` : ''}
       ${notInMatter(s) ? `<span class="chip warn">${t('notInMatter')}</span>` : ''}
-      ${r ? protocolIcons(needs(s.io ? (s.io.bluetooth === 'on' || s.io.slots.some(c => isBle(c.type)) ? ['bluetooth'] : [])
-        : (pkgOf(r.app) || {}).requires, /^thread/.test(r.net) ? 'thread' : /^wifi|^configuration/.test(r.net) ? 'wifi' : null), `device-${p.id}`) : ''}
+      ${r ? `<div class="needs">${protocolLabels(needs(s.io ? (s.io.bluetooth === 'on' || s.io.slots.some(c => isBle(c.type)) ? ['bluetooth'] : [])
+        : (pkgOf(r.app) || {}).requires, /^thread/.test(r.net) ? 'thread' : /^wifi|^configuration/.test(r.net) ? 'wifi' : null))}</div>` : ''}
     </div>
     <div class="acts">
       ${up ? `<button class="text" onclick="updateProxy('${p.id}', '${esc(up)}')" ${state.job.running ? 'disabled' : ''}>${t('updateTo', fileVersion(up))}</button>` : ''}
@@ -2742,14 +2742,6 @@ const PROTOCOL_ICONS = new Map([
   [t('catalogBle'), {glyph: 'bluetooth', style: 'required'}],
   [t('catalogBleOptional'), {glyph: 'bluetooth', style: 'optional'}],
 ]);
-
-function protocolIcons(labels, id) {
-  const badges = labels.filter(label => PROTOCOL_ICONS.has(label)).map((label, index) => {
-    const {glyph, style} = PROTOCOL_ICONS.get(label);
-    return catalogTip(`protocol-${esc(id)}-${index}`, glyph, label, label, style);
-  });
-  return needChips(labels.filter(label => !PROTOCOL_ICONS.has(label)), badges.join(''));
-}
 
 async function loadCatalog() {
   if (catalogLoading) return;

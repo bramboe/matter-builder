@@ -1,0 +1,16 @@
+# Summary: The AirGradient ONE indoor monitor (PCB version 9) as a Matter air quality sensor over Wi-Fi.
+# Setup: Flash the ESP32-C3 over its USB-C port (hold the button while plugging in). Everything is on the board:
+# Setup: SenseAir S8 (CO2) on GPIO 1/0, PMS5003 (PM2.5, PM10) on GPIO 21/20, SHT40 on SDA 7 / SCL 6,
+# Setup: the LED strip (11 LEDs) on GPIO 10 and the hardware watchdog on GPIO 2, which must stay connected.
+# Setup: The SGP41 (TVOC/NOx) and the OLED display are not supported yet.
+device:
+  name: AirGradient ONE
+  app: generic
+  board: esp32-c3
+
+connections:
+  - { slot: 0, type: senseair_s8, pin: 1, pin2: 0, name: CO2 }
+  - { slot: 1, type: pms5003, pin: 21, pin2: 20, name: Particulate matter }
+  - { slot: 2, type: sht4x, pin: 7, scl: 6, name: Climate }
+  - { slot: 3, type: led_strip, pin: 10, number: 11, name: Indicator }
+  - { slot: 4, type: hw_watchdog, pin: 2, name: Watchdog }

@@ -363,6 +363,8 @@ void on_climate(int index, int16_t, uint16_t) {
 namespace epm = ElectricalPowerMeasurement;
 namespace eem = ElectricalEnergyMeasurement;
 namespace co2 = CarbonDioxideConcentrationMeasurement;
+namespace pm25 = Pm25ConcentrationMeasurement;
+namespace pm10 = Pm10ConcentrationMeasurement;
 using chip::app::DataModel::Nullable;
 
 constexpr int64_t MAX_POWER_MW = 360000000000LL;
@@ -429,6 +431,13 @@ void update_measurement(int slot, unsigned channel) {
         if (value >= 0) ppm = static_cast<float>(value);
         auto attribute = esp_matter_nullable_float(ppm);
         attribute::update(ep, co2::Id, co2::Attributes::MeasuredValue::Id, &attribute);
+    } else if (io::matter_of(slot) == static_cast<int>(io::Matter::particulate)) {
+        nullable<float> ugm3;
+        if (value >= 0) ugm3 = static_cast<float>(value);
+        auto attribute = esp_matter_nullable_float(ugm3);
+        attribute::update(ep, channel == 0 ? pm25::Id : pm10::Id,
+                          channel == 0 ? pm25::Attributes::MeasuredValue::Id : pm10::Attributes::MeasuredValue::Id,
+                          &attribute);
     } else if (io::matter_of(slot) == static_cast<int>(io::Matter::light) && channel == 0) {
         // MeasuredValue is 10 000 × log10(lux) + 1 (0: too dark to measure)
         chip::app::DataModel::Nullable<uint16_t> measured;
@@ -941,6 +950,32 @@ void add_co2_sensor(endpoint_t* ep) {
     add_climate_sensor(ep);
 }
 
+// Particulate matter: an Air Quality Sensor with PM2.5 and PM10 in µg/m³
+void add_particulate_sensor(endpoint_t* ep) {
+    endpoint::air_quality_sensor::config_t air;
+    endpoint::air_quality_sensor::add(ep, &air);
+    {
+        namespace c = cluster::pm25_concentration_measurement;
+        c::config_t config;
+        config.measurement_medium = static_cast<uint8_t>(pm25::MeasurementMediumEnum::kAir);
+        config.feature_flags = c::feature::numeric_measurement::get_id();
+        config.features.numeric_measurement.min_measured_value = 0.0f;
+        config.features.numeric_measurement.max_measured_value = 1000.0f;
+        config.features.numeric_measurement.measurement_unit = static_cast<uint8_t>(pm25::MeasurementUnitEnum::kUgm3);
+        c::create(ep, &config, CLUSTER_FLAG_SERVER);
+    }
+    {
+        namespace c = cluster::pm10_concentration_measurement;
+        c::config_t config;
+        config.measurement_medium = static_cast<uint8_t>(pm10::MeasurementMediumEnum::kAir);
+        config.feature_flags = c::feature::numeric_measurement::get_id();
+        config.features.numeric_measurement.min_measured_value = 0.0f;
+        config.features.numeric_measurement.max_measured_value = 1000.0f;
+        config.features.numeric_measurement.measurement_unit = static_cast<uint8_t>(pm10::MeasurementUnitEnum::kUgm3);
+        c::create(ep, &config, CLUSTER_FLAG_SERVER);
+    }
+}
+
 // An Extended Color Light: on/off, level, colour temperature (2000-6500 K),
 // xy and hue/saturation, so every controller finds the colour model it uses
 void add_color_light(endpoint_t* ep) {
@@ -991,6 +1026,9 @@ void add_device_type(endpoint_t* ep, int i) {
             break;
         case static_cast<int>(io::Matter::air_quality):
             add_co2_sensor(ep);
+            break;
+        case static_cast<int>(io::Matter::particulate):
+            add_particulate_sensor(ep);
             break;
         case static_cast<int>(io::Matter::electrical):
             add_energy_meter(ep, i);
@@ -1076,7 +1114,7 @@ void create_endpoints() {
         }
         endpoint::set_parent_endpoint(ep, part ? slot_endpoint[group_head[group_of_slot(i)]] : aggregator);
         const io::Slot& s = io::slot(i);
-        if (s.type == io::Type::none) {
+        if (s.type == io::Type::none || io::matter_of(i) == static_cast<int>(io::Matter::hidden)) {
             continue;
         }
         if (!part) {
@@ -1185,6 +1223,9 @@ void after_start() {
             if (kind == static_cast<int>(io::Matter::air_quality)) {
                 update_measurement(i, 0);
                 update_climate(i);
+            } else if (kind == static_cast<int>(io::Matter::particulate)) {
+                update_measurement(i, 0);
+                update_measurement(i, 1);
             } else if (kind == static_cast<int>(io::Matter::electrical)) {
                 static const eem::Structs::MeasurementAccuracyRangeStruct::Type range = {0, MAX_ENERGY_MWH};
                 const eem::Structs::MeasurementAccuracyStruct::Type accuracy = {

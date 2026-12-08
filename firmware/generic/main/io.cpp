@@ -59,9 +59,11 @@ constexpr uint8_t SAFE_PINS[] = {2, 4, 5, 13, 14, 16, 17, 18, 19, 21, 22, 23, 25
 // and extra memory (26-37) or the serial console (43, 44)
 constexpr uint8_t SAFE_PINS[] = {1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47, 48};
 #elif CONFIG_IDF_TARGET_ESP32C3
-// ESP32-C3: not the strapping pins (2, 8, 9), the flash (11-17), USB (18, 19)
-// or the serial console (20, 21)
-constexpr uint8_t SAFE_PINS[] = {0, 1, 3, 4, 5, 6, 7, 10};
+// ESP32-C3: not the strapping pins 8 and 9, the flash (11-17) or USB (18,
+// 19, which is also the console). 2 is a strapping pin too, but only read
+// at reset: fine as an output (the AirGradient ONE's watchdog). 20 and 21
+// are free with the console on USB (sdkconfig.defaults.esp32c3).
+constexpr uint8_t SAFE_PINS[] = {0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21};
 #elif CONFIG_IDF_TARGET_ESP32C5
 // ESP32-C5: not the strapping pins (2, 3, 7, 25-28), the serial console (11,
 // 12), USB (13, 14) or the flash (15-22)
@@ -562,6 +564,9 @@ std::string slot_json(const Slot& s, int i, bool with_state) {
             std::lock_guard<std::mutex> guard(lock);
             if (d->matter == Matter::air_quality && l.measurement[0] >= 0) {
                 out += ",\"co2_ppm\":" + std::to_string(l.measurement[0]);
+            } else if (d->matter == Matter::particulate) {
+                if (l.measurement[0] >= 0) out += ",\"pm25\":" + std::to_string(l.measurement[0]);
+                if (l.measurement[1] >= 0) out += ",\"pm10\":" + std::to_string(l.measurement[1]);
             } else if (d->matter == Matter::electrical) {
                 if (l.measurement[0] >= 0) out += ",\"power_mw\":" + std::to_string(l.measurement[0]);
                 if (l.measurement[1] >= 0) out += ",\"energy_mwh\":" + std::to_string(l.measurement[1]);
@@ -1371,7 +1376,7 @@ std::string state_json() {
         const Driver& d = drivers[i];
         static const char* MATTER[] = {"on_off", "dimmable", "button", "contact", "occupancy", "climate", "color",
                                        "air_quality", "electrical", "leak", "rain", "freeze", "light", "weather",
-                                       "soil", "cover", "fan", "valve", "thermostat"};
+                                       "soil", "cover", "fan", "valve", "thermostat", "particulate", "hidden"};
         out += (i ? ",{" : "{") + std::string("\"type\":") + json_text(d.type) + ",\"title\":" + json_text(d.title) +
                ",\"matter\":\"" + MATTER[static_cast<int>(d.matter)] + "\",\"pins\":" + std::to_string(d.pins) +
                ",\"number\":" + (d.number_label ? json_text(d.number_label) : std::string("null")) +

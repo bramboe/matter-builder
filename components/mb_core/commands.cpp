@@ -255,10 +255,16 @@ void console_start() {
     repl_config.prompt = "mb>";
     repl_config.max_cmdline_length = 600;  // a pasted Thread dataset
     repl_config.task_stack_size = 8192;    // "io json" with sensor values overflowed the default 4 KB
-    esp_console_dev_uart_config_t uart_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
     // Without memory for it the device runs on without a serial console
     // (it aborted here on a classic ESP32 with Bluetooth on)
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+    // The console on the USB port (the ESP32-C3, whose UARTs go to sensors)
+    esp_console_dev_usb_serial_jtag_config_t usb_config = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
+    if (esp_console_new_repl_usb_serial_jtag(&usb_config, &repl_config, &repl) != ESP_OK) {
+#else
+    esp_console_dev_uart_config_t uart_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
     if (esp_console_new_repl_uart(&uart_config, &repl_config, &repl) != ESP_OK) {
+#endif
         std::fputs("serial console unavailable: not enough memory\n", stdout);
         return;
     }

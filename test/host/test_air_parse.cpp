@@ -1,0 +1,67 @@
+// The SenseAir S8 and PMS5003 parsing of the generic firmware (air_parse.h)
+#include <cassert>
+#include <cstdio>
+#include <vector>
+
+#include "air_parse.h"
+
+using air_parse::PmsReader;
+
+static std::vector<uint8_t> pms_frame(uint16_t pm25, uint16_t pm10) {
+    std::vector<uint8_t> f(32, 0);
+    f[0] = 0x42, f[1] = 0x4D, f[2] = 0, f[3] = 28;
+    f[4] = 0, f[5] = 9;                // PM1.0 CF=1, not used
+    f[12] = pm25 >> 8, f[13] = pm25 & 0xFF;
+    f[14] = pm10 >> 8, f[15] = pm10 & 0xFF;
+    uint16_t sum = 0;
+    for (int i = 0; i < 30; ++i) sum += f[i];
+    f[30] = sum >> 8, f[31] = sum & 0xFF;
+    return f;
+}
+
+int main() {
+    // The request's CRC is what the S8 manual prints (D5 C5)
+    const uint16_t crc = air_parse::modbus_crc(air_parse::S8_READ_CO2, 6);
+    assert(air_parse::S8_READ_CO2[6] == (crc & 0xFF) && air_parse::S8_READ_CO2[7] == (crc >> 8));
+
+    // An answer of 0x01C3 = 451 ppm, with its CRC
+    uint8_t answer[7] = {0xFE, 0x04, 0x02, 0x01, 0xC3, 0, 0};
+    const uint16_t a = air_parse::modbus_crc(answer, 5);
+    answer[5] = a & 0xFF, answer[6] = a >> 8;
+    assert(air_parse::s8_ppm(answer, 7) == 451);
+    assert(air_parse::s8_ppm(answer, 6) == -1);      // short
+    answer[4] ^= 1;
+    assert(air_parse::s8_ppm(answer, 7) == -1);      // corrupted
+    answer[4] ^= 1;
+    answer[1] = 0x84;
+    assert(air_parse::s8_ppm(answer, 7) == -1);      // a Modbus error
+
+    // A good frame, with noise before it and between two frames
+    PmsReader r;
+    int good = 0;
+    std::vector<uint8_t> bytes = {0x00, 0x42};  // noise, a lone start byte
+    for (uint8_t b : pms_frame(12, 25)) bytes.push_back(b);
+    for (uint8_t b : {0x13, 0x42, 0x4D, 0x00, 0x1C}) bytes.push_back(b);  // a cut-off frame
+    for (uint8_t b : pms_frame(300, 410)) bytes.push_back(b);
+    for (uint8_t b : bytes) {
+        if (r.feed(b)) {
+            ++good;
+            if (good == 1) assert(r.pm25 == 12 && r.pm10 == 25);
+        }
+    }
+    // The cut-off frame swallows the start of the next one: only the first counts
+    assert(good == 1);
+
+    // Two clean frames back to back, one with a wrong sum in between
+    PmsReader r2;
+    good = 0;
+    auto bad = pms_frame(5, 5);
+    bad[31] ^= 0xFF;
+    std::vector<uint8_t> clean;
+    for (auto f : {pms_frame(7, 8), bad, pms_frame(300, 410)}) clean.insert(clean.end(), f.begin(), f.end());
+    for (uint8_t b : clean) good += r2.feed(b);
+    assert(good == 2 && r2.pm25 == 300 && r2.pm10 == 410);
+
+    std::puts("air parse: ok");
+    return 0;
+}

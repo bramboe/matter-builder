@@ -1,4 +1,4 @@
-set(requires mb_core mb_driver esp_matter nvs_flash esp_driver_gpio esp_driver_ledc esp_driver_i2c esp_driver_rmt esp_adc
+set(requires mb_core mb_driver esp_matter nvs_flash esp_driver_gpio esp_driver_ledc esp_driver_i2c esp_driver_rmt esp_driver_uart esp_adc
     esp_timer bt esp_netif lwip)
 if(CONFIG_OPENTHREAD_ENABLED)
     list(APPEND requires openthread)
@@ -11,7 +11,7 @@ else()
     set(bluetooth "ble_none.cpp")
 endif()
 idf_component_register(
-    SRCS "app_main.cpp" "io.cpp" "matter_device.cpp" "ir.cpp" "components_registry.cpp" "rules.cpp" "led_strip.cpp" "measurements.cpp" "extra_types.cpp" ${bluetooth}
+    SRCS "app_main.cpp" "io.cpp" "matter_device.cpp" "ir.cpp" "components_registry.cpp" "rules.cpp" "led_strip.cpp" "measurements.cpp" "extra_types.cpp" "air_sensors.cpp" ${bluetooth}
     INCLUDE_DIRS "."
     REQUIRES ${requires}
 )

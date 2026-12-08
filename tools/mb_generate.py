@@ -48,7 +48,7 @@ APPS = {"generic": "firmware/generic", "octo_bridge": "firmware/bridge"}
 # What an application needs beyond its connections: the beds take their
 # commands over Bluetooth
 APP_REQUIRES = {"octo_bridge": ["bluetooth"]}
-BOARDS = {"esp32-c6", "esp32"}
+BOARDS = {"esp32-c6", "esp32", "esp32-c3"}
 # What a board offers; a config or package may only ask for what its board has.
 # Only the C6 is built for now; the others are here for the add-on's checks.
 BOARD_CAPS = {
@@ -56,6 +56,7 @@ BOARD_CAPS = {
     "esp32-h2": {"network": ["thread"], "bluetooth": True},
     "esp32-s3": {"network": ["wifi"], "bluetooth": True},
     "esp32": {"network": ["wifi"], "bluetooth": True},
+    "esp32-c3": {"network": ["wifi"], "bluetooth": False},  # Bluetooth off: no room next to Matter
     "esp32-s2": {"network": ["wifi"], "bluetooth": False},
 }
 
@@ -118,7 +119,42 @@ ADC1_PINS = {"esp32": {32, 33, 34, 35, 36, 37, 38, 39}, "esp32s3": set(range(1, 
              "esp32c5": {1, 2, 3, 4, 5, 6}, "esp32c6": {0, 1, 2, 3, 4, 5, 6}}
 BUILTIN_DRIVERS.update(LED_STRIPS)
 BUILTIN_DRIVERS.update(MEASUREMENT_DRIVERS)
+# Serial air quality sensors and a watchdog pulse (main/air_sensors.cpp)
+AIR_DRIVERS = {
+    "senseair_s8": {"type": "senseair_s8", "title": "SenseAir S8 CO2 sensor", "matter": "air_quality", "pins": 2,
+                    "number": None, "description": "UART CO2 sensor (Modbus, 9600 baud). Pin is the ESP32's TX, pin2 its RX."},
+    "pms5003": {"type": "pms5003", "title": "Particulate matter sensor (PMS5003)", "matter": "particulate", "pins": 2,
+                "number": None, "description": "UART PM2.5 and PM10 in µg/m³ (also PMS7003). Pin is the ESP32's TX, pin2 its RX."},
+    "hw_watchdog": {"type": "hw_watchdog", "title": "External watchdog (pulse)", "matter": "hidden", "pins": 1,
+                     "number": None, "description": "A short pulse every minute for a board's hardware watchdog (AirGradient ONE: GPIO 2)."},
+}
 BUILTIN_DRIVERS.update(EXTRA_DRIVERS)
+BUILTIN_DRIVERS.update(AIR_DRIVERS)
+
+
+def type_id(name):
+    """The id a type is stored under on the device (io.cpp id_of): CRC-8 of
+    the name in six bits. Two types with the same id cannot both register."""
+    crc = 0
+    for ch in name.encode():
+        crc ^= ch
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return 0x40 | (crc & 0x3F)
+
+
+def type_clash(names):
+    """The first two of these type names that share a device id, or None"""
+    seen = {}
+    for name in names:
+        other = seen.setdefault(type_id(name), name)
+        if other != name:
+            return other, name
+    return None
+
+
+# The firmware's own types must never clash (one would be dropped silently)
+assert type_clash(BUILTIN_DRIVERS) is None, f"built-in types clash: {type_clash(BUILTIN_DRIVERS)}"
 # What a type is in Matter when it is an output
 OUTPUT_MATTER = ("on_off", "dimmable", "color", "fan", "valve")
 # Options that work on the device itself (io.cpp): what an output does at
@@ -131,6 +167,7 @@ IR_CODE = re.compile(r"^nec:[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}$")
 MAC = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
 SAFE_PINS = {0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 18, 19, 20, 21, 22, 23}  # ESP32-C6, see firmware/generic/main/io.cpp
 SAFE_PINS_ESP32 = {2, 4, 5, 13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33}  # classic ESP32
+SAFE_PINS_ESP32C3 = {0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21}  # ESP32-C3, console on USB
 
 
 class SpecError(Exception):
@@ -739,6 +776,8 @@ def check(spec):
     if components and app != "generic":
         raise SpecError("components: only for app generic")
     drivers = {**BUILTIN_DRIVERS, **{c["type"]: c for c in components}}
+    if clash := type_clash(drivers):
+        raise SpecError(f"component type {clash[1]} clashes with {clash[0]} on the device: rename one")
 
     connections = spec.get("connections") or []
     if connections and app != "generic":
@@ -794,7 +833,7 @@ def check(spec):
         for pin in used:
             # IR codes of the same kind share their LED or receiver
             shared = kind in IR_TYPES and any(x["type"] == kind and x["pin"] == pin for x in clean)
-            if pin not in (SAFE_PINS_ESP32 if board == "esp32" else SAFE_PINS) or (pin in pins and not shared):
+            if pin not in {"esp32": SAFE_PINS_ESP32, "esp32-c3": SAFE_PINS_ESP32C3}.get(board, SAFE_PINS) or (pin in pins and not shared):
                 raise SpecError(f"connection {slot}: pin {pin} is not usable or already in use")
             pins.add(pin)
         if driver is not None and driver.get("analog") and used and used[0] not in ADC1_PINS.get(board.replace("-", ""), set()):
@@ -883,7 +922,8 @@ def check(spec):
             # The firmware's own types a config uses (LED strips), so editors know them as they know a component's
             "drivers": [{k: d[k] for k in ("type", "title", "description", "matter", "pins", "number", "number2", "analog") if k in d}
                         for d in components + [BUILTIN_DRIVERS[t] for t in sorted({c["type"] for c in clean} &
-                                                                                (LED_STRIPS.keys() | MEASUREMENT_DRIVERS.keys() | EXTRA_DRIVERS.keys()))]]}
+                                                                                (LED_STRIPS.keys() | MEASUREMENT_DRIVERS.keys() | EXTRA_DRIVERS.keys() |
+                                                                                 AIR_DRIVERS.keys()))]]}
 
 
 # ---------------------------------------------------------------- components

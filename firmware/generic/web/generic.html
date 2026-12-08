@@ -894,7 +894,7 @@ function liveText(d, r) {
   if (d.type === 'contact') return r.active ? t('contactClosed') : t('contactOpen');
   if (d.type === 'motion') return r.active ? t('motionSeen') : t('motionNone');
   if (d.type === 'button') return r.active ? t('pressed') : t('released');
-  if (d.type === 'scd4x') return r.co2_ppm === undefined ? t('waitingValue') : `${r.co2_ppm} ppm`;
+  if (d.type === 'scd4x' || d.type === 'senseair_s8') return r.co2_ppm === undefined ? t('waitingValue') : `${r.co2_ppm} ppm`;
   if (d.type === 'pulse_meter') return r.energy_mwh === undefined ? t('waitingValue')
     : [r.power_mw === undefined ? '' : `${(r.power_mw / 1000).toFixed(1)} W`,
        `${(r.energy_mwh / 1e6).toFixed(3)} kWh`].filter(Boolean).join(' · ');
@@ -909,6 +909,8 @@ function liveText(d, r) {
     case 'weather': return waiting(r.temperature) ?? [`${r.temperature.toFixed(1)} °C`, r.humidity <= 100 ? `${r.humidity.toFixed(0)} %` : '',
       r.pressure === undefined ? '' : `${r.pressure.toFixed(1)} hPa`].filter(Boolean).join(' · ');
     case 'soil': return waiting(r.soil) ?? `${r.soil} %`;
+    case 'particulate': return waiting(r.pm25) ?? `PM2.5 ${r.pm25} µg/m³${r.pm10 === undefined ? '' : ` · PM10 ${r.pm10} µg/m³`}`;
+    case 'hidden': return '';
     case 'cover': return waiting(r.open) ?? `${r.open} % open${r.moving < 0 ? ' · opening' : r.moving > 0 ? ' · closing' : ''}`;
     case 'valve': return r.on ? 'Open' : 'Closed';
     case 'thermostat': return r.mode === 'off' ? 'Off' : `${r.on ? 'Heating' : 'Idle'}${r.setpoint === undefined ? '' : ` · ${r.setpoint.toFixed(1)} °C`}`;
@@ -940,7 +942,7 @@ function roleOf(d) {
   const drv = driverOf(d.type);
   if (d.type === 'button' || d.type === 'ir_receive' || (drv && drv.matter === 'button')) return 'button';
   if (['contact', 'motion', 'ble_presence'].includes(d.type) || (drv && ['contact', 'occupancy', 'leak', 'rain', 'freeze'].includes(drv.matter))) return 'input';
-  if (d.type === 'sht4x' || d.type === 'ble_sensor' || (drv && ['climate', 'air_quality', 'weather'].includes(drv.matter))) return 'climate';
+  if (d.type === 'sht4x' || d.type === 'ble_sensor' || (drv && ['climate', 'air_quality', 'weather', 'particulate'].includes(drv.matter))) return 'climate';
   return '';
 }
 const slotsFor = role => (state ? state.io.draft : []).filter(d => d.type !== 'none' && (!role || roleOf(d) === role));
@@ -1218,8 +1220,10 @@ function updateIoForm() {
   if (d && d.number2) $('#ioNumber2Label').textContent = d.number2;
   if (d && !d.number && !d.number2 && d.description) $('#ioTypeHelp').textContent = d.description;
   $('#ioPinLabel').textContent = ['sht4x', 'scd4x', 'bh1750', 'bme280'].includes(type) ? t('pinSda')
+    : ['senseair_s8', 'pms5003'].includes(type) ? 'TX (to sensor RX)'
     : type === 'cover' ? 'Up (opens)' : d && d.analog ? 'Analog pin (ADC1)' : t('pin');
-  $('#ioPin2Label').textContent = type === 'cover' ? 'Down (closes)' : 'SCL';
+  $('#ioPin2Label').textContent = type === 'cover' ? 'Down (closes)'
+    : ['senseair_s8', 'pms5003'].includes(type) ? 'RX (from sensor TX)' : 'SCL';
   $('#ioPin2Field').hidden = type !== 'sht4x' && !(d && d.pins === 2);
   $('#ioPinField').hidden = isBle(type) || (d && d.pins === 0);
   $('#ioMacField').hidden = !isBle(type);

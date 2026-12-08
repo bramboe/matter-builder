@@ -285,6 +285,16 @@ connections:
     degree, 0: 0.5 °C) and stops at it. Without a temperature for 15 minutes
     the heater goes off.
 
+- **Air quality over UART** (generic 0.1.39 and newer): `senseair_s8` (CO2,
+  a CO2 sensor in Matter) and `pms5003` (PM2.5 and PM10 in µg/m³, an Air
+  Quality Sensor with both concentrations), each on two pins: `pin` is the
+  ESP32's TX, `pin2` its RX. Each takes a UART of its own. `hw_watchdog`
+  pulses a pin every minute for a board's hardware watchdog and has no
+  Matter endpoint. On the ESP32-C3 the serial console moved to USB, which
+  frees GPIO 20 and 21; GPIO 2 can be used as an output. Recipe:
+  `examples/airgradient-one-v9.yaml` (AirGradient ONE, PCB version 9; the
+  SGP41 and the display are not supported yet).
+
 - **IR** (NEC codes, written `nec:<address>:<command>`): an IR
   LED through a transistor sends a code (a switch that turns itself off), an
   IR receiver turns a code into a button press. Several codes may share one

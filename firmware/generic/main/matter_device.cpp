@@ -148,7 +148,15 @@ public:
     DeviceInfo() : GenericDeviceInstanceInfoProvider(chip::DeviceLayer::ConfigurationManagerImpl::GetDefaultInstance()) {}
 
     CHIP_ERROR GetVendorName(char* buf, size_t size) override { return copy(mb_core::app().vendor_name, buf, size); }
-    CHIP_ERROR GetProductName(char* buf, size_t size) override { return copy(mb_core::app().product_name, buf, size); }
+    // What a controller calls the device when it is added (Apple Home names
+    // the bridge after it): the model ("AirGradient ONE", "Octo"), else the
+    // device's own name, else the generic product name
+    CHIP_ERROR GetProductName(char* buf, size_t size) override {
+        const std::string name = io::name();
+        const char* text = io::model()[0] ? io::model() : name.c_str();
+        if (!text[0] || std::strlen(text) >= size) text = mb_core::app().product_name;
+        return copy(text, buf, size);
+    }
     CHIP_ERROR GetHardwareVersionString(char* buf, size_t size) override { return copy(HARDWARE, buf, size); }
 
 private:

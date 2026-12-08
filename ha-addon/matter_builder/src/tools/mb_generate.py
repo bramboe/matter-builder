@@ -129,11 +129,13 @@ AIR_DRIVERS = {
                      "number": None, "description": "A short pulse every minute for a board's hardware watchdog (AirGradient ONE: GPIO 2)."},
     "sgp41": {"type": "sgp41", "title": "VOC and NOx sensor (SGP41)", "matter": "voc", "pins": 2, "number": None, "i2c": True,
               "description": "I2C VOC and NOx index (1-500, after a minute of learning). Pin is SDA and pin2 is SCL; may share them."},
-    "oled": {"type": "oled", "title": "Display (OLED, SH1106 or SSD1306)", "matter": "hidden", "pins": 2, "i2c": True,
-             "number": "Controller (0 SH1106, 1 SSD1306)", "number2": "Upside down (1)",
-             "description": "A 128x64 I2C display showing CO2, PM2.5, temperature, humidity, VOC and NOx. Pin is SDA, pin2 SCL."},
+    "oled": {"type": "oled", "title": "Display (OLED, SH1106 or SSD1306)", "matter": "dimmable", "pins": 2, "i2c": True,
+             "number": "Controller (0 SH1106, 1 SSD1306)", "number2": "Upside down (bit 0) and what it shows (bits 1-9)",
+             "description": "A 128x64 I2C display showing CO2, PM2.5, temperature, humidity, VOC and NOx; Matter switches it and sets its brightness (use power: on). shows: a list of clock, date, co2, pm25, pm10, temperature, humidity, voc, nox (none: CO2, PM2.5, climate, VOC, NOx); upside_down: true. Pin is SDA, pin2 SCL."},
 }
 BUILTIN_DRIVERS.update(EXTRA_DRIVERS)
+# What an oled can show, in its order on the screen (setting 2, bits 1-9)
+DISPLAY_ITEMS = ["clock", "date", "co2", "pm25", "pm10", "temperature", "humidity", "voc", "nox"]
 BUILTIN_DRIVERS.update(AIR_DRIVERS)
 
 
@@ -794,7 +796,7 @@ def check(spec):
         if not isinstance(c, dict):
             raise SpecError("connections: each one is a mapping")
         unknown = set(c) - {"slot", "type", "pin", "scl", "pin2", "name", "inverted", "code", "mac", "number", "number2",
-                            "power", "off_after", "controls", "group"}
+                            "power", "off_after", "controls", "group", "shows", "upside_down"}
         if unknown:
             raise SpecError(f"connections: unknown “{sorted(unknown)[0]}”")
         slot, kind = c.get("slot"), c.get("type")
@@ -818,6 +820,14 @@ def check(spec):
                 raise SpecError(f"connection {slot}: number2 0-65535 ({driver['number2']})")
         elif "number2" in c:
             raise SpecError(f"connection {slot}: {kind} takes no number2")
+        if "shows" in c or "upside_down" in c:
+            # The display's setting 2 by name: bit 0 upside down, bits 1-9 what it shows
+            if kind != "oled":
+                raise SpecError(f"connection {slot}: shows and upside_down are for oled")
+            shows = c.get("shows", [])
+            if not isinstance(shows, list) or any(s not in DISPLAY_ITEMS for s in shows):
+                raise SpecError(f"connection {slot}: shows a list of {', '.join(DISPLAY_ITEMS)}")
+            number2 = (1 if c.get("upside_down") is True else 0) | sum(1 << (DISPLAY_ITEMS.index(s) + 1) for s in set(shows))
         code = mac = ""
         if kind in BLE_TYPES:
             mac = str(c.get("mac") or "")

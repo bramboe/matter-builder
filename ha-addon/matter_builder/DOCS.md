@@ -301,10 +301,15 @@ connections:
   sensor and folds the NOx index into its air quality level (VOC up to
   100/150/200/300/400, NOx up to 20/50/100/200/300). It learns for the first
   minutes after a start and uses a temperature and humidity from another
-  connection when there is one. `oled` shows CO2, PM2.5, temperature,
-  humidity, VOC and NOx on a 128x64 SH1106 (number 0) or SSD1306 (number 1)
-  screen; number2 = 1 turns it upside down. I2C connections can share their
-  SDA and SCL pins.
+  connection when there is one. `oled` is a 128x64 SH1106 (number 0) or
+  SSD1306 (number 1) screen and a dimmable light in Matter: on/off, and the
+  brightness sets its contrast (generic 0.1.41 and newer; give it
+  `power: on` so it lights at start). `shows:` picks what it shows, in this
+  order: `clock`, `date`, `co2`, `pm25`, `pm10`, `temperature`, `humidity`,
+  `voc`, `nox` (none: CO2, PM2.5, climate, VOC and NOx); fewer lines get a
+  bigger font and more than four turn pages every 5 s. `upside_down: true`
+  turns it round. The clock uses the device's time zone. I2C connections
+  can share their SDA and SCL pins.
 
 - **IR** (NEC codes, written `nec:<address>:<command>`): an IR
   LED through a transistor sends a code (a switch that turns itself off), an

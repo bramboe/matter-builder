@@ -293,6 +293,7 @@ dialog > .card{border:0;padding:16px 20px}
         <label class="field" id="ioMacField"><span data-t="mac"></span><input id="ioMac" maxlength="17" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" spellcheck="false"></label>
         <label class="field" id="ioNumberField"><span id="ioNumberLabel"></span><input id="ioNumber" type="number" min="0" max="65535" value="0"></label>
         <label class="field" id="ioNumber2Field" hidden><span id="ioNumber2Label"></span><input id="ioNumber2" type="number" min="0" max="65535" value="0"></label>
+        <div class="field" id="ioShowsField" hidden><span>Shows (none ticked: CO2, PM2.5, climate, VOC, NOx)</span><div id="ioShows" style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px"></div></div>
         <label class="field" id="ioCodeField"><span data-t="irCode"></span><input id="ioCode" maxlength="13" placeholder="nec:00FF:A25D" autocomplete="off" spellcheck="false"></label>
         <button type="button" class="text" id="ioUseLast" hidden></button>
         <details id="ioMore"><summary data-t="moreOptions"></summary><div class="form" style="grid-template-columns:1fr;margin-top:0">
@@ -1217,8 +1218,10 @@ function updateIoForm() {
   $('#ioTypeHelp').textContent = d ? '' : t(type + 'Help');
   $('#ioNumberField').hidden = !(d && d.number);
   if (d && d.number) $('#ioNumberLabel').textContent = d.number;
-  $('#ioNumber2Field').hidden = !(d && d.number2);
+  $('#ioNumber2Field').hidden = !(d && d.number2) || type === 'oled';
   if (d && d.number2) $('#ioNumber2Label').textContent = d.number2;
+  $('#ioShowsField').hidden = type !== 'oled';
+  if (type === 'oled') showsFromNumber();
   if (d && !d.number && !d.number2 && d.description) $('#ioTypeHelp').textContent = d.description;
   $('#ioPinLabel').textContent = ['sht4x', 'scd4x', 'bh1750', 'bme280'].includes(type) || (d && d.i2c) ? t('pinSda')
     : ['senseair_s8', 'pms5003'].includes(type) ? 'TX (to sensor RX)'
@@ -1296,6 +1299,7 @@ function ioEdit(index) {
   $('#ioMac').value = d.mac || '';
   $('#ioNumber').value = d.number || 0;
   $('#ioNumber2').value = d.number2 || 0;
+  showsFromNumber();
   $('#ioCode').value = d.code || '';
   $('#ioPower').value = d.power || 'off';
   $('#ioOffAfter').value = d.off_after || 0;
@@ -1332,7 +1336,23 @@ async function ioTest(index, on) {
 
 $('#ioType').innerHTML = TYPES.map(type => `<option value="${type}"></option>`).join('');
 $('#ioType').onchange = () => { fillPins(true); updateIoForm(); };
-function pickType(type) { $('#ioType').value = type; fillPins(true); updateIoForm(); }
+function pickType(type) {
+  $('#ioType').value = type;
+  if (type === 'oled' && $('#ioPower').value === 'off') $('#ioPower').value = 'on';  // dark otherwise
+  fillPins(true); updateIoForm();
+}
+// The display's setting 2: bit 0 upside down, bits 1-9 what it shows
+const SHOWS = ['Upside down', 'Clock', 'Date', 'CO2', 'PM2.5', 'PM10', 'Temperature', 'Humidity', 'VOC', 'NOx'];
+function showsFromNumber() {
+  const n = +$('#ioNumber2').value || 0;
+  $('#ioShows').innerHTML = SHOWS.map((s, i) => `<label style="display:flex;align-items:center;gap:6px">
+    <input type="checkbox" data-bit="${i}" ${n & (1 << i) ? 'checked' : ''}><span>${s}</span></label>`).join('');
+}
+$('#ioShows').onchange = () => {
+  let n = 0;
+  for (const c of $('#ioShows').querySelectorAll('input')) if (c.checked) n |= 1 << +c.dataset.bit;
+  $('#ioNumber2').value = n;
+};
 $('#ioUseLast').onclick = () => { $('#ioCode').value = state.io.ir_last; };
 // Chosen here, in effect after the restart; firmware from before 0.1.37
 // reports only how it runs, so the choice is kept here until it does

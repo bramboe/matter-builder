@@ -3,16 +3,21 @@
 //
 //   oled    pin SDA, pin2 SCL (shared with the sensors on the same pins).
 //           Setting 1: the controller, 0 SH1106 (the AirGradient ONE),
-//           1 SSD1306. Setting 2: 1 turns the picture upside down.
+//           1 SSD1306. Setting 2: bit 0 turns the picture upside down; bits
+//           1-9 choose what it shows (none: CO2, PM2.5, climate, VOC, NOx):
+//           1 clock, 2 date, 3 CO2, 4 PM2.5, 5 PM10, 6 temperature,
+//           7 humidity, 8 VOC index, 9 NOx index.
 //
-// Four lines, each from the first connection that has the value: CO2 (ppm),
-// PM2.5 (µg/m³), temperature and humidity, VOC and NOx index; "-" while a
-// value is missing. Redrawn every 5 s. No Matter endpoint.
+// Each value comes from the first connection that has it ("-" while missing).
+// Fewer lines get a bigger font; more than four turn pages every 5 s.
+// Temperature and humidity, and VOC and NOx, share a line when both show.
+// A dimmable light in Matter: on/off and the brightness (contrast).
 
 #include "display.h"
 
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 
 #include "driver/i2c_master.h"
 #include "esp_log.h"
@@ -29,7 +34,7 @@ constexpr int WIDTH = 128, PAGES = 8;
 
 // A 5 x 7 font with only the characters the display shows ('*' is the degree
 // sign); each glyph is five columns, bit 0 at the top
-const char FONT_CHARS[] = " %*-./0123456789CMNOPVgmpux";
+const char FONT_CHARS[] = " %*-./0123456789:CMNOPVgmpux";
 const uint8_t FONT[][5] = {
     {0x00, 0x00, 0x00, 0x00, 0x00},  // ' '
     {0x23, 0x13, 0x08, 0x64, 0x62},  // '%'
@@ -47,6 +52,7 @@ const uint8_t FONT[][5] = {
     {0x01, 0x71, 0x09, 0x05, 0x03},  // '7'
     {0x36, 0x49, 0x49, 0x49, 0x36},  // '8'
     {0x06, 0x49, 0x49, 0x29, 0x1E},  // '9'
+    {0x00, 0x36, 0x36, 0x00, 0x00},  // ':'
     {0x3E, 0x41, 0x41, 0x41, 0x22},  // 'C'
     {0x7F, 0x02, 0x0C, 0x02, 0x7F},  // 'M'
     {0x7F, 0x04, 0x08, 0x10, 0x7F},  // 'N'
@@ -64,6 +70,9 @@ struct Screen {
     i2c_master_dev_handle_t device = nullptr;
     bool sh1106 = true;
     int64_t next = 0;
+    uint16_t shows = 0;  // setting 2
+    unsigned page = 0;   // the page shown, when there are more
+    bool off = true;  // until Matter (or the power-on setting) switches it on
     uint8_t buffer[PAGES][WIDTH];
 };
 Screen* screen = nullptr;  // one display
@@ -113,40 +122,88 @@ void number(char* out, size_t size, long value) {
     else std::snprintf(out, size, "%ld", value);
 }
 
+enum Item { CLOCK = 1, DATE, CO2, PM25, PM10, TEMPERATURE, HUMIDITY, VOC, NOX, ITEMS };
+constexpr uint16_t DEFAULT_SHOWS = 1 << CO2 | 1 << PM25 | 1 << TEMPERATURE | 1 << HUMIDITY | 1 << VOC | 1 << NOX;
+
+// An item's small label, value and small unit
+void item(int which, char* value, size_t size, const char*& label, const char*& unit) {
+    label = unit = "";
+    long n = -1;
+    switch (which) {
+        case CLOCK:
+        case DATE: {
+            const time_t now = time(nullptr);
+            struct tm t;
+            localtime_r(&now, &t);
+            if (now < 1704067200) std::snprintf(value, size, which == CLOCK ? "--:--" : "-");  // never set
+            else if (which == CLOCK) std::snprintf(value, size, "%02d:%02d", t.tm_hour, t.tm_min);
+            else std::snprintf(value, size, "%d-%02d-%d", t.tm_mday, t.tm_mon + 1, t.tm_year + 1900);
+            return;
+        }
+        case TEMPERATURE:
+        case HUMIDITY:
+            for (int i = 0; i < io::SLOTS; ++i) {
+                int16_t c = 0;
+                uint16_t p = 0;
+                if (!io::climate(i, c, p)) continue;
+                if (which == HUMIDITY) {
+                    if (p > 10000) break;
+                    std::snprintf(value, size, "%u%%", (p + 50) / 100);
+                } else {
+                    const int a = c < 0 ? -c : c;
+                    std::snprintf(value, size, "%s%d.%d*C", c < 0 ? "-" : "", a / 100, a % 100 / 10);
+                }
+                return;
+            }
+            std::snprintf(value, size, which == HUMIDITY ? "-%%" : "-*C");
+            return;
+        case CO2: label = "CO2", unit = "ppm", n = first(io::Matter::air_quality, 0); break;
+        case PM25: label = "PM2.5", unit = "ug/m3", n = first(io::Matter::particulate, 0); break;
+        case PM10: label = "PM10", unit = "ug/m3", n = first(io::Matter::particulate, 1); break;
+        case VOC: label = "VOC", n = first(io::Matter::voc, 0); if (n == 0) n = -1; break;  // 0: still learning
+        case NOX: label = "NOx", n = first(io::Matter::voc, 1); if (n == 0) n = -1; break;
+    }
+    number(value, size, n);
+}
+
+// One line: one item, or two that pair up; height h from y
+void line(int a, int b, int y, int h, int scale) {
+    char va[40], vb[40] = "";
+    const char *la, *ua, *lb = "", *ub = "";
+    item(a, va, sizeof(va), la, ua);
+    if (b) item(b, vb, sizeof(vb), lb, ub);
+    auto width = [](const char* l, const char* v, const char* u, int sc) {
+        return (*l ? 6 * static_cast<int>(std::strlen(l)) + 4 : 0) + 6 * sc * static_cast<int>(std::strlen(v)) +
+               (*u ? 6 * static_cast<int>(std::strlen(u)) + 2 : 0);
+    };
+    while (scale > 1 && width(la, va, ua, scale) + (b ? 8 + width(lb, vb, ub, scale) : 0) > WIDTH) --scale;
+    const int top = y + (h - 7 * scale) / 2, small = top + 7 * scale - 7;
+    int x = 0;
+    for (int k = 0; k < (b ? 2 : 1); ++k) {
+        const char *l = k ? lb : la, *v = k ? vb : va, *u = k ? ub : ua;
+        if (k) x += 8;
+        if (*l) x = text(x, small, l, 1) + 4;
+        x = text(x, top, v, scale);
+        if (*u) x = text(x + 2, small, u, 1);
+    }
+}
+
 void draw() {
     std::memset(screen->buffer, 0, sizeof(screen->buffer));
-    char v[16];
-    // CO2
-    text(0, 4, "CO2", 1);
-    number(v, sizeof(v), first(io::Matter::air_quality, 0));
-    text(text(28, 0, v, 2) + 4, 7, "ppm", 1);
-    // PM2.5
-    text(0, 20, "PM2.5", 1);
-    number(v, sizeof(v), first(io::Matter::particulate, 0));
-    text(text(34, 16, v, 2) + 4, 23, "ug/m3", 1);
-    // Temperature and humidity
-    bool climate = false;
-    for (int i = 0; i < io::SLOTS && !climate; ++i) {
-        int16_t c = 0;
-        uint16_t p = 0;
-        if (!io::climate(i, c, p)) continue;
-        climate = true;
-        std::snprintf(v, sizeof(v), "%d.%d*C", c / 100, (c < 0 ? -c : c) % 100 / 10);
-        const int x = text(0, 32, v, 2);
-        if (p <= 10000) {
-            std::snprintf(v, sizeof(v), "%u%%", (p + 50) / 100);
-            text(x + 8, 32, v, 2);
-        }
+    const uint16_t shows = (screen->shows & 0x3FE) ? screen->shows : DEFAULT_SHOWS;
+    int lines[ITEMS][2], count = 0;
+    for (int i = CLOCK; i < ITEMS; ++i) {
+        if (!(shows & (1 << i))) continue;
+        const bool pair = (i == TEMPERATURE || i == VOC) && (shows & (1 << (i + 1)));
+        lines[count][0] = i, lines[count][1] = pair ? i + 1 : 0;
+        ++count;
+        if (pair) ++i;
     }
-    if (!climate) text(0, 32, "-*C", 2);
-    // VOC and NOx index (0: still learning)
-    text(0, 52, "VOC", 1);
-    const long voc = first(io::Matter::voc, 0), nox = first(io::Matter::voc, 1);
-    number(v, sizeof(v), voc > 0 ? voc : -1);
-    const int x = text(22, 48, v, 2);
-    text(x + 6, 52, "NOx", 1);
-    number(v, sizeof(v), nox > 0 ? nox : -1);
-    text(x + 26, 48, v, 2);
+    const int pages = (count + 3) / 4;
+    const int page = static_cast<int>(screen->page++ % pages), from = page * 4;
+    const int n = count - from < 4 ? count - from : 4;
+    const int h = 64 / n, scale = n == 1 ? 4 : n == 2 ? 3 : 2;
+    for (int k = 0; k < n; ++k) line(lines[from + k][0], lines[from + k][1], k * h, h, scale);
 }
 
 void send() {
@@ -165,7 +222,8 @@ void send() {
 bool setup_oled(int, const io::Slot& s) {
     if (screen == nullptr) screen = new Screen();
     screen->sh1106 = io::number_of(s) != 1;
-    const bool flipped = io::number2_of(s) == 1;
+    screen->shows = io::number2_of(s);
+    const bool flipped = io::number2_of(s) & 1;
     for (const uint8_t address : {0x3C, 0x3D}) {
         if (i2c_master_probe(measurements::i2c_bus(s.pin, s.pin2), address, 50) != ESP_OK) continue;
         screen->device = measurements::i2c_device(s.pin, s.pin2, address, 400000);
@@ -194,13 +252,21 @@ bool setup_oled(int, const io::Slot& s) {
     std::memset(screen->buffer, 0, sizeof(screen->buffer));
     if (!commands(init, sizeof(init))) return false;
     send();
-    const uint8_t on[] = {0xAF};
-    screen->next = esp_timer_get_time() + 2 * SECOND;
-    return commands(on, sizeof(on));
+    screen->off = true;  // dark until switched on: power=on in the connection lights it at start
+    return true;
+}
+
+// Matter switches the screen and sets its brightness (the contrast)
+void output_oled(int, const io::Slot&, bool on, uint8_t level) {
+    if (screen == nullptr || screen->device == nullptr) return;
+    screen->off = !on;
+    const uint8_t cmd[] = {0x81, level, static_cast<uint8_t>(on ? 0xAF : 0xAE)};
+    commands(cmd, sizeof(cmd));
+    if (on) screen->next = 0;  // draw now
 }
 
 void poll_oled(int, const io::Slot&, int64_t now) {
-    if (screen == nullptr || screen->device == nullptr || now < screen->next) return;
+    if (screen == nullptr || screen->device == nullptr || screen->off || now < screen->next) return;
     screen->next = now + 5 * SECOND;
     draw();
     send();
@@ -212,9 +278,9 @@ void register_types() {
     io::Driver d = {};
     d.pins = 2;
     d.i2c = true;
-    d.type = "oled", d.title = "Display (OLED, SH1106 or SSD1306)", d.matter = io::Matter::hidden;
-    d.number_label = "Controller (0 SH1106, 1 SSD1306)", d.number2_label = "Upside down (1)";
-    d.setup = setup_oled, d.poll = poll_oled;
+    d.type = "oled", d.title = "Display (OLED, SH1106 or SSD1306)", d.matter = io::Matter::dimmable;
+    d.number_label = "Controller (0 SH1106, 1 SSD1306)", d.number2_label = "Upside down (bit 0) and what it shows (bits 1-9)";
+    d.setup = setup_oled, d.poll = poll_oled, d.output = output_oled;
     io::register_driver(d);
 }
 

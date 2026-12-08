@@ -15,4 +15,4 @@ connections:
   - { slot: 3, type: led_strip, pin: 10, number: 11, name: Indicator }
   - { slot: 4, type: hw_watchdog, pin: 2, name: Watchdog }
   - { slot: 5, type: sgp41, pin: 7, pin2: 6, name: VOC and NOx }
-  - { slot: 6, type: oled, pin: 7, pin2: 6, number: 0, name: Display }
+  - { slot: 6, type: oled, pin: 7, pin2: 6, number: 0, power: on, name: Display }

@@ -1768,6 +1768,13 @@ function extraLiveText(type, l) {
     case 'fan_speed': return l.on ? `${t('liveOn')} · ${Math.round(l.level / 2.54)} %` : t('liveOff');
     case 'valve': return l.on ? 'Open' : 'Closed';
     case 'thermostat': return l.mode === 'off' ? 'Off' : `${l.on ? 'Heating' : 'Idle'}${l.setpoint === undefined ? '' : ` · set to ${l.setpoint.toFixed(1)} °C`}`;
+    // The air types of air_sensors.cpp and display.cpp (generic 0.1.42)
+    case 'senseair_s8': return waiting(l.co2_ppm) ?? `${l.co2_ppm} ppm`;
+    case 'pms5003': return waiting(l.pm25) ?? [`PM2.5 ${l.pm25}`, l.pm10 === undefined ? '' : `PM10 ${l.pm10}`,
+      l.pm1 === undefined ? '' : `PM1 ${l.pm1}`].filter(Boolean).join(' · ') + ' µg/m³';
+    case 'sgp41': return waiting(l.voc) ?? (l.voc === 0 ? 'Learning' : `VOC ${l.voc}${l.nox === undefined ? '' : ` · NOx ${l.nox}`}`);
+    case 'hw_watchdog': return '';
+    case 'oled': return l.on ? t('liveOn') : t('liveOff');
   }
   return null;
 }
@@ -2539,7 +2546,7 @@ class ConfigEditor {
         <div class="sub" style="margin-top:8px">${esc(this.help(r.type))}</div>
         ${isIr(r.type) && this.irLast !== undefined ? (this.irLast ? `<div class="actions" style="margin-top:6px"><button class="text" onclick="${ref}.set(${r.slot}, 'code', '${esc(this.irLast)}')">${esc(t('useLastCode', this.irLast))}</button></div>`
           : `<div class="sub" style="margin-top:6px">${t('noLastCode')}</div>`) : ''}
-        ${r.type !== 'sht4x' && !isIr(r.type) && this.pinCount(r.type) > 0 ? `<label class="switch" style="margin-top:10px"><input type="checkbox" ${r.inverted ? 'checked' : ''} onchange="${ref}.set(${r.slot}, 'inverted', this.checked)"><span class="sub">${t('invertedHelp')}</span></label>` : ''}`;
+        ${!this.isI2c(r.type) && !['senseair_s8', 'pms5003'].includes(r.type) && !isIr(r.type) && this.pinCount(r.type) > 0 ? `<label class="switch" style="margin-top:10px"><input type="checkbox" ${r.inverted ? 'checked' : ''} onchange="${ref}.set(${r.slot}, 'inverted', this.checked)"><span class="sub">${t('invertedHelp')}</span></label>` : ''}`;
     const names = groupNames(this.rows);
     const moves = !this.grouping ? '' : names.filter(g => g !== r.group).map(g => `<button onclick="${ref}.moveTo(${r.slot}, '${esc(g)}')">${esc(t('moveTo', g))}</button>`).join('')
       + (names.length < GROUPS_MAX ? `<button onclick="${ref}.moveTo(${r.slot}, null)">${t('moveToNew')}</button>` : '')

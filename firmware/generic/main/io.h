@@ -126,6 +126,11 @@ std::string command(const std::vector<std::string>& args);
 // The "name" command
 std::string name_command(const std::vector<std::string>& args);
 
+// The "model" command: what the device is ("AirGradient ONE"), "" when not set;
+// every connection's ProductName, shown as Model in Apple Home
+std::string model_command(const std::vector<std::string>& args);
+const char* model();
+
 // The state for the settings page ("json"): {"io":{...}}
 std::string state_json();
 

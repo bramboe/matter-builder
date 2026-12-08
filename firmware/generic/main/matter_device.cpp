@@ -1179,6 +1179,7 @@ void add_unique_id(endpoint_t* ep, char kind, int index) {
 }
 
 void create_endpoints() {
+    const std::string product = io::model()[0] ? std::string(io::model()) : io::name();
     endpoint::aggregator::config_t aggregator_config;
     endpoint_t* aggregator = endpoint::aggregator::create(node, &aggregator_config, ENDPOINT_FLAG_NONE, nullptr);
     for (int i = 0; i < io::SLOTS; ++i) {
@@ -1217,9 +1218,9 @@ void create_endpoints() {
             namespace bdbi = cluster::bridged_device_basic_information::attribute;
             cluster_t* info = cluster::get(ep, BridgedDeviceBasicInformation::Id);
             bdbi::create_node_label(info, const_cast<char*>(label.c_str()), label.size());
-            // Apple Home names a bridged device after its ProductName, not its
-            // NodeLabel: without one it calls every part "<device> 2", "<device> 3"
-            bdbi::create_product_name(info, const_cast<char*>(label.c_str()), label.size());
+            // ProductName is Model in Apple Home: what the device is (its
+            // recipe's "AirGradient ONE"), else the device's own name
+            bdbi::create_product_name(info, const_cast<char*>(product.c_str()), product.size());
             bdbi::create_vendor_name(info, const_cast<char*>(mb_core::app().vendor_name),
                                      std::strlen(mb_core::app().vendor_name));
         }
@@ -1244,7 +1245,7 @@ void create_endpoints() {
         cluster_t* info = cluster::get(ep, BridgedDeviceBasicInformation::Id);
         const char* label = rules::name(i);
         bdbi::create_node_label(info, const_cast<char*>(label), std::strlen(label));
-        bdbi::create_product_name(info, const_cast<char*>(label), std::strlen(label));
+        bdbi::create_product_name(info, const_cast<char*>(product.c_str()), product.size());
         bdbi::create_vendor_name(info, const_cast<char*>(mb_core::app().vendor_name),
                                  std::strlen(mb_core::app().vendor_name));
         endpoint::on_off_plug_in_unit::config_t plug;

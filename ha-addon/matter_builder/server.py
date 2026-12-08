@@ -2736,7 +2736,7 @@ def board_mac(esptool_output):
 # same (Wi-Fi only when chosen); with no MAC to go by, its key is tried on the
 # next new generic device that shows up (DOWNLOAD_TRIES).
 
-PROVISION_LINES = ("io set ", "io clear ", "io group ", "name ", "rule set ", "rule clear ", "rule enable ", "bledev ")
+PROVISION_LINES = ("io set ", "io clear ", "io group ", "name ", "model ", "rule set ", "rule clear ", "rule enable ", "bledev ")
 PROVISION_MAX_SCRIPT = 32 * 1024
 CLIENT_NAME_LEN = 24  # program_access.cpp: struct Client {char name[24]; uint8_t hash[32];}
 

@@ -158,7 +158,7 @@ constexpr const char* PROVISION_NS = "mbprov";
 constexpr size_t PROVISION_MAX = 32 * 1024;
 
 bool provision_line_allowed(const std::string& line) {
-    static const char* const allowed[] = {"io set ", "io clear ", "io group ", "name ", "rule set ", "rule clear ",
+    static const char* const allowed[] = {"io set ", "io clear ", "io group ", "name ", "model ", "rule set ", "rule clear ",
                                           "rule enable ", "bledev "};
     for (const char* prefix : allowed) {
         if (line.rfind(prefix, 0) == 0) return true;
@@ -289,6 +289,7 @@ extern "C" void app_main() {
     add_command("time", "time [set <unix>|zone <POSIX TZ>]       the device's clock, for time rules\n",
                 rules::time_command);
     add_command("name", "name [<text>]                           the device's name\n", io::name_command);
+    add_command("model", "model [<text>]                          what the device is (Model in Apple Home)\n", io::model_command);
     add_command("json", "json                                    state for the settings page\n", cmd_json);
     add_command("provision", "provision                               the recipe installed with the firmware: its result\n",
                 provision_command);

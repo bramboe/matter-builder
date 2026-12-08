@@ -6268,8 +6268,18 @@ async function configureNext() {
   // Kept by the add-on under the board's MAC, so linking it later (another
   // day, another browser) still ends with this configuration on the device
   wiz.pendingRecipe = {text: wizEditor.text(), name: wiz.configSpec.name, slug: wiz.configSlug || '',
-    lines: provisionLines(wiz.configSpec, wizEditor.drivers || [])};
+    lines: [...provisionLines(wiz.configSpec, wizEditor.drivers || []), ...modelLines(wiz.recipe?.title, wiz.file)]};
   go('method');
+}
+
+// What the device is (the recipe's own name, "AirGradient ONE"), which the
+// firmware gives every connection as ProductName: Model in Apple Home.
+// Generic firmware 0.1.47 and later know "model"
+function modelLines(title, file) {
+  const model = (title || '').trim().replace(/\s+/g, ' ').slice(0, 32);
+  const v = (String(file || '').match(/-(\d+)\.(\d+)\.(\d+)(?:-factory)?\.bin$/) || []).slice(1).map(Number);
+  const known = v.length === 3 && (v[0] > 0 || v[1] > 1 || (v[1] === 1 && v[2] >= 47));
+  return model && known ? [`model ${model}`] : [];
 }
 
 // A configuration as the console lines that set it on a new device: what the

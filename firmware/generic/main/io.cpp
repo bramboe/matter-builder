@@ -120,6 +120,7 @@ bool in_trial = false;
 esp_timer_handle_t trial_timer = nullptr;
 int64_t trial_end_us = 0;
 char device_name[33] = {};
+char device_model[33] = {};  // what the device is ("AirGradient ONE"): Model in Apple Home
 char group_names[GROUPS][24] = {};
 bool group_given = false;  // the last parse_options() saw group=
 char last_ir[24] = "";  // the last infrared code received, for learning codes
@@ -1035,6 +1036,8 @@ void start() {
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) == ESP_OK) {
         size_t size = sizeof(device_name);
         if (nvs_get_str(nvs, "name", device_name, &size) != ESP_OK) device_name[0] = '\0';
+        size = sizeof(device_model);
+        if (nvs_get_str(nvs, "model", device_model, &size) != ESP_OK) device_model[0] = '\0';
         for (int g = 0; g < GROUPS; ++g) {
             char key[4] = {'g', static_cast<char>('1' + g), 0};
             size_t length = sizeof(group_names[g]);
@@ -1235,24 +1238,36 @@ std::string cmd_group(const std::vector<std::string>& args) {
     return "ok, controllers see it after the next start\n";
 }
 
-std::string name_command(const std::vector<std::string>& args) {
+// "name" and "model": a text kept in NVS under key, shown without arguments
+static std::string text_setting(const std::vector<std::string>& args, char* value, size_t size, const char* key,
+                                const std::string& shown) {
     if (args.size() < 2) {
-        return name() + "\n";
+        return shown + "\n";
     }
     std::string text;
     for (size_t i = 1; i < args.size(); ++i) {
         text += (i > 1 ? " " : "") + args[i];
     }
-    std::strncpy(device_name, text.c_str(), sizeof(device_name) - 1);
-    device_name[sizeof(device_name) - 1] = '\0';
+    std::strncpy(value, text.c_str(), size - 1);
+    value[size - 1] = '\0';
     nvs_handle_t nvs;
     if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) {
         return "storing failed\n";
     }
-    nvs_set_str(nvs, "name", device_name);
+    nvs_set_str(nvs, key, value);
     nvs_commit(nvs);
     nvs_close(nvs);
     return "ok, controllers see it after the next start\n";
+}
+
+std::string name_command(const std::vector<std::string>& args) {
+    return text_setting(args, device_name, sizeof(device_name), "name", name());
+}
+
+const char* model() { return device_model; }
+
+std::string model_command(const std::vector<std::string>& args) {
+    return text_setting(args, device_model, sizeof(device_model), "model", device_model);
 }
 
 std::string command(const std::vector<std::string>& args) {
@@ -1354,7 +1369,7 @@ std::string state_json() {
                       ",\"heap_total\":" + std::to_string(heap_caps_get_total_size(MALLOC_CAP_DEFAULT)) +
                       // the state and the BOOT menu (open action, a press held), for the page and the add-on
                       ",\"status\":" + device_status::json() +
-                      ",\"io\":{\"name\":" + json_text(name().c_str()) + ",\"trial\":";
+                      ",\"io\":{\"name\":" + json_text(name().c_str()) + ",\"model\":" + json_text(device_model) + ",\"trial\":";
     const int64_t left = in_trial ? (trial_end_us - esp_timer_get_time()) / 1000000 : 0;
     out += std::to_string(left > 0 ? left : 0) + ",\"problem\":" + json_text(problem.c_str()) + ",\"changed\":";
     out += std::memcmp(draft, running, sizeof(draft)) != 0 ? "true" : "false";

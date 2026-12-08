@@ -1214,7 +1214,7 @@ const TEXT = {
   confirmBlePairing: on => `${on ? 'Turn on' : 'Turn off'} pairing over Bluetooth? The device restarts.`,
   shareDevice: 'Share device…', shareTitle: n => `Share ${n}`, shareMaking: 'Asking the device for a one-time code…',
   shareIntro: 'Add it to another app (Apple Home, Google Home, Alexa, another Home Assistant): scan the QR code there or enter the code. Its own pairing code stays secret.',
-  shareCodeLabel: 'One-time code', shareLeftLabel: s => `Valid for ${s}`, shareGone: 'The code is no longer valid: a controller paired with it, or it ran out.',
+  shareCodeLabel: 'One-time code', shareLeftLabel: s => `Valid for ${s}`, shareGone: 'The code is no longer valid: a controller paired with it, or it ran out.', shareAdded: n => `${n} is added to the other app.`,
   shareHowApple: 'In Apple Home: + → Add Accessory → More options… → enter the code.', shareAppleBtn: 'Add to Apple Home', shareOtherBtn: 'Share with another app', shareCopyBtn: 'Copy code',
   shareCopiedToast: 'Code copied', shareAppleToast: 'Code copied: in Apple Home choose More options… and enter it', shareStopBtn: 'Stop sharing', shareNew: 'New code',
   shareOld: 'This firmware cannot make a one-time code yet: update it, or use its own pairing code on its page.',
@@ -4993,6 +4993,9 @@ async function shareDevice(id) {
     return;
   }
   shareData = JSON.parse(reply);
+  // The controllers it has now: one more once the code is used
+  try { shareData.fabricsBefore = (JSON.parse(await proxyCommand(id, 'matter json')).fabrics || []).length; } catch (e) {}
+  if (shareId !== id) return;
   renderShareDlg();
 }
 function renderShareDlg() {
@@ -5011,7 +5014,7 @@ function renderShareDlg() {
     const el = $('#shareLeftTxt');
     if (el) el.textContent = t('shareLeftLabel', `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
     if (left <= 0) { clearInterval(shareTimer); shareEnded(); return; }
-    if (left % 10 === 0 && left < s.left) checkShare();
+    if (left % 3 === 0 && left < s.left) checkShare();
     left--;
   };
   tick();
@@ -5022,7 +5025,16 @@ async function checkShare() {
   const id = shareId;
   try {
     const m = JSON.parse(await proxyCommand(id, 'matter json'));
-    if (shareId === id && !m.share) { clearInterval(shareTimer); shareEnded(); }
+    if (shareId !== id || m.share) return;
+    clearInterval(shareTimer);
+    const added = shareData && shareData.fabricsBefore !== undefined && (m.fabrics || []).length > shareData.fabricsBefore;
+    if (added) {
+      // Paired with the code: nothing left to do here
+      const p = state.proxies.find(x => x.id === id);
+      $('#shareDlg').close();
+      toast(t('shareAdded', p ? p.name : ''));
+      loadStatuses();
+    } else shareEnded();
   } catch (e) {}
 }
 function shareEnded() {

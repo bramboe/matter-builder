@@ -209,7 +209,10 @@ class LinkedWhenItShowsUp(unittest.TestCase):
         self.replies[("a" * 48, b"json")] = (200, '{"io":{"name":"Office"}}')
         proxy = server.link_prelinked(self.device)
         self.assertEqual((proxy["token"], proxy["device_id"]), ("a" * 48, "ACEBE6C94F8C"))
+        self.assertEqual(proxy["board"], "DLAAAA")  # the wizard waiting for this file finds it by its key
         self.assertEqual(sorted(server.load_prelinked()), ["DLBBBB", "DLCCCC"])
+        self.assertTrue(server.download_waiting("mb_generic"))  # DLBBBB still waits
+        self.assertFalse(server.download_waiting("mb_generic_esp32"))
 
     def test_unknown_device_with_no_matching_download_is_left_alone(self):
         server.save_prelinked({"DLAAAA": {"token": "a" * 48, "added": 1, "app": "mb_generic", "download": True}})

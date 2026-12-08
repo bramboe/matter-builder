@@ -1793,16 +1793,24 @@ def found_unlinked():
 # and dropped when it did not answer twice in a row. It comes back by itself
 # when it announces itself again.
 FOUND_RECHECK = 180
+WAITING_RECHECK = 15  # a new device while a downloaded file's key waits: asked again soon
 found_misses = {}
+
+
+def download_waiting(app):
+    """A downloaded file for this app whose key no device has answered to yet."""
+    with pending_lock:
+        return any(v.get("download") and v.get("app") == app for v in load_prelinked().values())
 
 
 def found_sweep():
     while True:
-        time.sleep(60)
+        time.sleep(WAITING_RECHECK)
         with lock:
             devices = [dict(d) for d in found.values()]
         for device in devices:
-            if time.time() - device.get("seen", 0) < FOUND_RECHECK or linked(device["id"], device["host"], device["address"]):
+            recheck = WAITING_RECHECK if download_waiting(device.get("app")) else FOUND_RECHECK
+            if time.time() - device.get("seen", 0) < recheck or linked(device["id"], device["host"], device["address"]):
                 continue
             try:
                 answer = device_info(device["address"])
@@ -2857,6 +2865,8 @@ def link_prelinked(device):
         return None  # not answering yet, or flashed again since: Link by hand still works
     proxy = {"id": secrets.token_hex(4), "name": proxy_name(host, entry["token"]), "host": host,
              "token": entry["token"], "added": int(time.time()), "device_id": device["id"], "app": device.get("app")}
+    if entry.get("download"):
+        proxy["board"] = key  # the downloaded file's key: the wizard waiting for it finds the device by it
     recipe = pending_recipe_take(device["id"], device.get("app"))
     if recipe and entry.get("recipe_in_firmware"):
         status, done = request(host, "/cmd", entry["token"], b"provision")
@@ -3214,7 +3224,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/state":
             with lock:
                 current = dict(job)
-            proxies = [{k: p.get(k) for k in ("id", "name", "host", "added", "app", "local", "auto_update", "recipe", "device_id")} for p in load_proxies()]
+            proxies = [{k: p.get(k) for k in ("id", "name", "host", "added", "app", "local", "auto_update", "recipe", "device_id", "board")} for p in load_proxies()]
             return self.reply({"proxies": proxies, "found": found_unlinked(), "toolchain": toolchain_ready(),
                                "builds": builds(), "job": current,
                                "releases": [image_summary(i) for i in release_state["images"]],

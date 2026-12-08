@@ -1012,6 +1012,7 @@ const TEXT = {
   wArrive: 'Starting the device', arriveWait: 'The ESP32 starts and joins your network. It appears here by itself in a minute or two, already linked: no address, password or button needed.',
   arriveNoThread: 'Home Assistant has no Thread network yet, so the ESP32 opens its setup network “Matter-Builder-…” to get one. Set the Thread network on its page; it then appears here by itself, already linked.',
   arriveNoWifi: 'It has no Wi-Fi yet, so the ESP32 opens its setup network “Matter-Builder-…”. Join it and set your Wi-Fi on its page; it then appears here by itself, already linked.',
+  arriveNoAp: w => `It does not open a “matter-…” network to set up: it already has Wi-Fi “${w}”. Keep this page open; it moves on by itself.`,
   arriveSlow: 'Not seen yet. Is it powered, and in reach of your Thread network or Wi-Fi? It keeps trying; you can also link it by hand.',
   arriveGot: (t, w) => `Set up for this board: ${[t ? 'your Thread network from Home Assistant' : '', w ? `Wi-Fi “${w}”` : '', 'linked to Matter Builder'].filter(Boolean).join(', ')}.`,
   needDeviceName: 'Give the device a name: it shows in Matter Builder and in your Matter apps.', deviceNameExample: 'For example Kitchen lights',
@@ -1202,7 +1203,7 @@ const TEXT = {
   boardWorks: 'Works', boardNot: 'Does not work', boardFlashShort: (mb, need) => `It has ${mb} MB of flash; the firmware needs ${need} MB. Look for a module with ${need} MB or more.`, usbBackup: p => `Saving backup: ${p} %`, usbWriting: p => `Installing: ${p} %`,
   wSetup: 'Connect the ESP32 to your network', wSetupSteps: ['The ESP32 restarts and opens a Wi-Fi network named “Matter-Builder-…”. Join it with your phone or computer.',
     'The device’s page opens: choose a password, then set your Wi-Fi and, for Thread, the Thread network. (On Wi-Fi you can also pair it over Bluetooth with the Home Assistant app, which brings the Wi-Fi network along.)', 'Once it is on your network it shows up here under Discovered. Then link it.'],
-  downloaded: 'Downloaded. Flash it at address 0, then continue.', downloadedSetUp: 'Downloaded. Flash it at address 0 and power the device: it is linked as soon as it shows up.', downloadWifiNote: 'The file holds this Wi-Fi password: keep it to yourself.', linkNow: 'Link it now', retry: 'Try again',
+  downloaded: 'Downloaded. Flash it at address 0, then continue.', downloadedSetUp: 'Downloaded. Flash it at address 0 and power the device: it is linked as soon as it shows up on your network.', downloadWifiNote: 'The file holds this Wi-Fi password: keep it to yourself.', linkNow: 'Link it now', retry: 'Try again',
   wLink: 'Link a device', linkHelp: 'Choose a discovered device or enter its device page address. Use the password you set on that page. After Link, press the device’s BOOT button briefly within 2 minutes (on an AirGradient ONE: the button on the back), or switch its power off and on three times.',
   pagePassword: 'Device page password', link: 'Link', wrongPassword: 'That is not the password of the device page. Check it and try again.', needAddress: 'Enter the address of the device, such as 1A2B3C4D5E6F7081.local.',
   pressBoot: s => `Now press the device’s BOOT button briefly (${s} s left). Button out of reach? Switch its power off and on three times.`,
@@ -6159,6 +6160,7 @@ function renderWizard() {
     const needsAp = threadFirmware ? !pv.thread : !pv.wifi;
     body = `${pv.download ? `<p class="sub">${esc(t('downloadedSetUp'))}</p>` : ''}<p class="sub">${esc(t('arriveGot', pv.thread, pv.wifi))}</p>
       <p class="notice" role="status">${esc(!needsAp ? t('arriveWait') : threadFirmware ? t('arriveNoThread') : t('arriveNoWifi'))}</p>
+      ${pv.wifi && !threadFirmware ? `<p class="sub">${esc(t('arriveNoAp', pv.wifi))}</p>` : ''}
       ${wiz.slow ? `<p class="sub warnText">${esc(t('arriveSlow'))}</p>` : ''}
       <div class="actions end"><button class="plain" onclick="closeWizard()">${t('close')}</button>
         <button class="${wiz.slow ? 'pri' : 'plain'}" onclick="go('link')">${t('linkByHand')}</button></div>`;
@@ -6417,7 +6419,7 @@ async function waitForArrival(current) {
     await new Promise(r => setTimeout(r, 4000));
     if (wiz !== current || current.step !== 'arrive') return;
     try { await refresh(); } catch (e) { continue; }
-    const p = state.proxies.find(x => x.device_id === current.provision.board);
+    const p = state.proxies.find(x => x.device_id === current.provision.board || (x.board && x.board === current.provision.board));
     if (p) { arrived(current, p); return; }
     if (!current.slow && Date.now() - current.arriveSince > 4 * 60 * 1000) { current.slow = true; renderWizard(); }
   }

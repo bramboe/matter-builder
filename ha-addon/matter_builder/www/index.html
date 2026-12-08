@@ -6132,7 +6132,8 @@ function renderWizard() {
     // The board recognised on the Home Assistant machine in the first step: its port, not a second choice
     const hostBoard = wiz.method === 'host' && wiz.boardHost && wiz.port && wiz.board?.chip && !wiz.pickPort
       ? (wiz.ports || []).find(x => x.path === wiz.port) : null;
-    const browserNo = !('serial' in navigator) ? t('mBrowserNoBrowser') : t('mBrowserNoHttps', location.host);
+    // Web Serial exists only on secure pages: over plain http even Chrome has no navigator.serial
+    const browserNo = !window.isSecureContext ? t('mBrowserNoHttps', location.host) : t('mBrowserNoBrowser');
     body = `<p class="sub">${esc(wiz.choice?.title || (isGenericFile(wiz.file) ? appTitle('mb_generic') : 'Selected firmware'))}</p>
       <details><summary class="sub">Firmware file</summary><p class="sub mono">${esc(wiz.file)}</p></details><div class="choices">
       ${choice(wiz.method === 'host', 'chip', t('mHost'), hostBoard ? esc(t('hostBoard', (BOARDS[wiz.board.chip] || {name: wiz.board.name}).name, hostBoard.name)) : t('mHostHelp'), "wiz.method = 'host'; if (!wiz.ports) loadPorts(); renderWizard()")}

@@ -7,6 +7,7 @@
 #include <vector>
 #include <cstdio>
 #include <cstring>
+#include "esp_mac.h"
 #include <string>
 #include <optional>
 
@@ -1164,6 +1165,19 @@ endpoint_t* rule_endpoint[rules::RULES] = {};
 constexpr int RULE_ENDPOINTS =
     std::min(rules::RULES, CONFIG_ESP_MATTER_MAX_DYNAMIC_ENDPOINT_COUNT - 2 - io::SLOTS);
 
+// Each bridged device's UniqueID (mandatory for bridged devices since Matter
+// 1.4): the board's MAC and its place, so it is its own and stays the same.
+// esp-matter only adds it with CHIP_CONFIG_USE_ENDPOINT_UNIQUE_ID, which is
+// off: without one Apple Home named every part after the bridge ("Office 2")
+void add_unique_id(endpoint_t* ep, char kind, int index) {
+    uint8_t mac[6] = {};
+    esp_read_mac(mac, ESP_MAC_BASE);
+    char id[24];
+    const int n = snprintf(id, sizeof(id), "%02X%02X%02X%02X%02X%02X-%c%d", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], kind, index);
+    cluster::bridged_device_basic_information::attribute::create_unique_id(
+        cluster::get(ep, BridgedDeviceBasicInformation::Id), id, n);
+}
+
 void create_endpoints() {
     endpoint::aggregator::config_t aggregator_config;
     endpoint_t* aggregator = endpoint::aggregator::create(node, &aggregator_config, ENDPOINT_FLAG_NONE, nullptr);
@@ -1185,6 +1199,7 @@ void create_endpoints() {
             endpoint::bridged_node::config_t config;
             config.bridged_device_basic_information.reachable = true;
             ep = endpoint::bridged_node::create(node, &config, ENDPOINT_FLAG_BRIDGE, nullptr);
+            if (ep != nullptr) add_unique_id(ep, 'c', i);
         }
         slot_endpoint[i] = ep;
         if (ep == nullptr) {
@@ -1222,6 +1237,7 @@ void create_endpoints() {
         endpoint_t* ep = endpoint::bridged_node::create(node, &config, ENDPOINT_FLAG_BRIDGE, nullptr);
         rule_endpoint[i] = ep;
         if (ep == nullptr) continue;
+        add_unique_id(ep, 'r', i);
         endpoint::set_parent_endpoint(ep, aggregator);
         if (!rules::exposed(i)) continue;
         namespace bdbi = cluster::bridged_device_basic_information::attribute;

@@ -4,9 +4,10 @@
 //   oled    pin SDA, pin2 SCL (shared with the sensors on the same pins).
 //           Setting 1: the controller, 0 SH1106 (the AirGradient ONE),
 //           1 SSD1306. Setting 2: bit 0 turns the picture upside down; bits
-//           1-9 choose what it shows (none: CO2, PM2.5, climate, VOC, NOx):
-//           1 clock, 2 date, 3 CO2, 4 PM2.5, 5 PM10, 6 temperature,
-//           7 humidity, 8 VOC index, 9 NOx index.
+//           1-9 and 11 choose what it shows (none: CO2, PM2.5, climate,
+//           VOC, NOx): 1 clock, 2 date, 3 CO2, 11 PM1.0, 4 PM2.5, 5 PM10,
+//           6 temperature, 7 humidity, 8 VOC index, 9 NOx index (in that
+//           order on the screen). Bit 10: the temperature in °F.
 //
 // Each value comes from the first connection that has it ("-" while missing).
 // Fewer lines get a bigger font; more than four turn pages every 5 s.
@@ -34,7 +35,7 @@ constexpr int WIDTH = 128, PAGES = 8;
 
 // A 5 x 7 font with only the characters the display shows ('*' is the degree
 // sign); each glyph is five columns, bit 0 at the top
-const char FONT_CHARS[] = " %*-./0123456789:CMNOPVgmpux";
+const char FONT_CHARS[] = " %*-./0123456789:CFMNOPVgmpux";
 const uint8_t FONT[][5] = {
     {0x00, 0x00, 0x00, 0x00, 0x00},  // ' '
     {0x23, 0x13, 0x08, 0x64, 0x62},  // '%'
@@ -54,6 +55,7 @@ const uint8_t FONT[][5] = {
     {0x06, 0x49, 0x49, 0x29, 0x1E},  // '9'
     {0x00, 0x36, 0x36, 0x00, 0x00},  // ':'
     {0x3E, 0x41, 0x41, 0x41, 0x22},  // 'C'
+    {0x7F, 0x09, 0x09, 0x09, 0x01},  // 'F'
     {0x7F, 0x02, 0x0C, 0x02, 0x7F},  // 'M'
     {0x7F, 0x04, 0x08, 0x10, 0x7F},  // 'N'
     {0x3E, 0x41, 0x41, 0x41, 0x3E},  // 'O'
@@ -122,7 +124,8 @@ void number(char* out, size_t size, long value) {
     else std::snprintf(out, size, "%ld", value);
 }
 
-enum Item { CLOCK = 1, DATE, CO2, PM25, PM10, TEMPERATURE, HUMIDITY, VOC, NOX, ITEMS };
+enum Item { CLOCK = 1, DATE, CO2, PM25, PM10, TEMPERATURE, HUMIDITY, VOC, NOX, FAHRENHEIT, PM1, ITEMS };
+const uint8_t ORDER[] = {CLOCK, DATE, CO2, PM1, PM25, PM10, TEMPERATURE, HUMIDITY, VOC, NOX};
 constexpr uint16_t DEFAULT_SHOWS = 1 << CO2 | 1 << PM25 | 1 << TEMPERATURE | 1 << HUMIDITY | 1 << VOC | 1 << NOX;
 
 // An item's small label, value and small unit
@@ -150,16 +153,18 @@ void item(int which, char* value, size_t size, const char*& label, const char*& 
                     if (p > 10000) break;
                     std::snprintf(value, size, "%u%%", (p + 50) / 100);
                 } else {
-                    const int a = c < 0 ? -c : c;
-                    std::snprintf(value, size, "%s%d.%d*C", c < 0 ? "-" : "", a / 100, a % 100 / 10);
+                    const bool f = screen->shows & (1 << FAHRENHEIT);
+                    const int t = f ? c * 9 / 5 + 3200 : c, a = t < 0 ? -t : t;
+                    std::snprintf(value, size, "%s%d.%d*%c", t < 0 ? "-" : "", a / 100, a % 100 / 10, f ? 'F' : 'C');
                 }
                 return;
             }
-            std::snprintf(value, size, which == HUMIDITY ? "-%%" : "-*C");
+            std::snprintf(value, size, which == HUMIDITY ? "-%%" : "-*");
             return;
         case CO2: label = "CO2", unit = "ppm", n = first(io::Matter::air_quality, 0); break;
         case PM25: label = "PM2.5", unit = "ug/m3", n = first(io::Matter::particulate, 0); break;
         case PM10: label = "PM10", unit = "ug/m3", n = first(io::Matter::particulate, 1); break;
+        case PM1: label = "PM1", unit = "ug/m3", n = first(io::Matter::particulate, 2); break;
         case VOC: label = "VOC", n = first(io::Matter::voc, 0); if (n == 0) n = -1; break;  // 0: still learning
         case NOX: label = "NOx", n = first(io::Matter::voc, 1); if (n == 0) n = -1; break;
     }
@@ -190,14 +195,16 @@ void line(int a, int b, int y, int h, int scale) {
 
 void draw() {
     std::memset(screen->buffer, 0, sizeof(screen->buffer));
-    const uint16_t shows = (screen->shows & 0x3FE) ? screen->shows : DEFAULT_SHOWS;
+    constexpr uint16_t ANY = 0xFFFF & ~(1 << 0 | 1 << FAHRENHEIT);  // the bits that choose items
+    const uint16_t shows = (screen->shows & ANY) ? screen->shows : DEFAULT_SHOWS;
     int lines[ITEMS][2], count = 0;
-    for (int i = CLOCK; i < ITEMS; ++i) {
+    for (size_t k = 0; k < sizeof(ORDER); ++k) {
+        const int i = ORDER[k];
         if (!(shows & (1 << i))) continue;
         const bool pair = (i == TEMPERATURE || i == VOC) && (shows & (1 << (i + 1)));
         lines[count][0] = i, lines[count][1] = pair ? i + 1 : 0;
         ++count;
-        if (pair) ++i;
+        if (pair) ++k;  // HUMIDITY and NOX follow their pair in ORDER
     }
     const int pages = (count + 3) / 4;
     const int page = static_cast<int>(screen->page++ % pages), from = page * 4;
@@ -279,7 +286,7 @@ void register_types() {
     d.pins = 2;
     d.i2c = true;
     d.type = "oled", d.title = "Display (OLED, SH1106 or SSD1306)", d.matter = io::Matter::dimmable;
-    d.number_label = "Controller (0 SH1106, 1 SSD1306)", d.number2_label = "Upside down (bit 0) and what it shows (bits 1-9)";
+    d.number_label = "Controller (0 SH1106, 1 SSD1306)", d.number2_label = "Upside down (bit 0), what it shows (bits 1-9, 11), °F (bit 10)";
     d.setup = setup_oled, d.poll = poll_oled, d.output = output_oled;
     io::register_driver(d);
 }

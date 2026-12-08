@@ -286,14 +286,18 @@ connections:
     the heater goes off.
 
 - **Air quality over UART** (generic 0.1.39 and newer): `senseair_s8` (CO2,
-  a CO2 sensor in Matter) and `pms5003` (PM2.5 and PM10 in µg/m³, an Air
-  Quality Sensor with both concentrations), each on two pins: `pin` is the
+  a CO2 sensor in Matter) and `pms5003` (PM2.5, PM10 and, from generic 0.1.42,
+  PM1.0 in µg/m³, an Air Quality Sensor with the concentrations), each on two pins: `pin` is the
   ESP32's TX, `pin2` its RX. Each takes a UART of its own. `hw_watchdog`
   pulses a pin every minute for a board's hardware watchdog and has no
   Matter endpoint. On the ESP32-C3 the serial console moved to USB, which
   frees GPIO 20 and 21; GPIO 2 can be used as an output. A CO2 or
   particulate sensor also reports an air quality level (good to extremely
-  poor): CO2 up to 800/1000/1500/2000/5000 ppm, PM2.5 up to 10/20/25/50/75 µg/m³. Recipe:
+  poor): CO2 up to 800/1000/1500/2000/5000 ppm, PM2.5 up to 10/20/25/50/75 µg/m³.
+  The console command `co2 calibrate` (generic 0.1.42 and newer) sets the
+  first S8 to 400 ppm: only with the sensor in fresh outdoor air. `co2 abc`
+  shows its automatic baseline correction (every 180 hours from the
+  factory) and `co2 abc <hours>` changes it (0: off). Recipe:
   `examples/airgradient-one-v9.yaml` (AirGradient ONE, PCB version 9).
 
 - **VOC, NOx and a display over I2C** (generic 0.1.40 and newer): `sgp41`
@@ -306,7 +310,9 @@ connections:
   brightness sets its contrast (generic 0.1.41 and newer; give it
   `power: on` so it lights at start). `shows:` picks what it shows, in this
   order: `clock`, `date`, `co2`, `pm25`, `pm10`, `temperature`, `humidity`,
-  `voc`, `nox` (none: CO2, PM2.5, climate, VOC and NOx); fewer lines get a
+  `voc`, `nox`, and from generic 0.1.42 `pm1` (before PM2.5 on the screen)
+  and `fahrenheit` for the temperature in °F (none: CO2, PM2.5, climate,
+  VOC and NOx); fewer lines get a
   bigger font and more than four turn pages every 5 s. `upside_down: true`
   turns it round. The clock uses the device's time zone. I2C connections
   can share their SDA and SCL pins.

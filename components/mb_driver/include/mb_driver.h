@@ -34,9 +34,9 @@ constexpr uint8_t IR_NEC = 1;
 // lux, tenths of a hPa, %). cover: a blind or curtain on two outputs (move).
 // fan: on/off and speed (output, level 1-254 is the speed). valve: a water
 // valve (output). thermostat: a heater output switched by the device itself
-// from another connection's temperature (output). particulate: PM2.5 and
-// PM10 in µg/m³ (report_measurement, channel 0 and 1). hidden: no endpoint
-// in Matter at all (a driver that only does something on the board). voc:
+// from another connection's temperature (output). particulate: PM2.5, PM10
+// and PM1.0 in µg/m³ (report_measurement, channel 0, 1 and 2). hidden: no
+// endpoint in Matter at all (a driver that only does something on the board). voc:
 // a VOC index (channel 0) and a NOx index (channel 1), 1-500, 0 while learning.
 enum class Matter : uint8_t { on_off, dimmable, button, contact, occupancy, climate, color, air_quality, electrical,
                               leak, rain, freeze, light, weather, soil, cover, fan, valve, thermostat,

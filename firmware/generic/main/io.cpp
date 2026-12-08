@@ -88,7 +88,7 @@ struct Live {
     int64_t last_release = 0;
     uint8_t presses = 0;
     bool long_sent = false;
-    int64_t measurement[2] = {-1, -1};
+    int64_t measurement[3] = {-1, -1, -1};  // PM: PM2.5, PM10, PM1.0
     bool have_climate = false;
     int16_t centi_celsius = 0;
     uint16_t centi_percent = 0;
@@ -576,6 +576,7 @@ std::string slot_json(const Slot& s, int i, bool with_state) {
             } else if (d->matter == Matter::particulate) {
                 if (l.measurement[0] >= 0) out += ",\"pm25\":" + std::to_string(l.measurement[0]);
                 if (l.measurement[1] >= 0) out += ",\"pm10\":" + std::to_string(l.measurement[1]);
+                if (l.measurement[2] >= 0) out += ",\"pm1\":" + std::to_string(l.measurement[2]);
             } else if (d->matter == Matter::electrical) {
                 if (l.measurement[0] >= 0) out += ",\"power_mw\":" + std::to_string(l.measurement[0]);
                 if (l.measurement[1] >= 0) out += ",\"energy_mwh\":" + std::to_string(l.measurement[1]);
@@ -910,7 +911,7 @@ void report_climate(int slot, int16_t centi_celsius, uint16_t centi_percent) {
 }
 
 void report_measurement(int slot, unsigned channel, int64_t value) {
-    if (slot < 0 || slot >= SLOTS || channel > 1) return;
+    if (slot < 0 || slot >= SLOTS || channel > 2) return;
     {
         std::lock_guard<std::mutex> guard(lock);
         if (live[slot].measurement[channel] == value) return;

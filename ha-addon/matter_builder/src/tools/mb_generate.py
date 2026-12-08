@@ -124,18 +124,19 @@ AIR_DRIVERS = {
     "senseair_s8": {"type": "senseair_s8", "title": "SenseAir S8 CO2 sensor", "matter": "air_quality", "pins": 2,
                     "number": None, "description": "UART CO2 sensor (Modbus, 9600 baud). Pin is the ESP32's TX, pin2 its RX."},
     "pms5003": {"type": "pms5003", "title": "Particulate matter sensor (PMS5003)", "matter": "particulate", "pins": 2,
-                "number": None, "description": "UART PM2.5 and PM10 in µg/m³ (also PMS7003). Pin is the ESP32's TX, pin2 its RX."},
+                "number": None, "description": "UART PM2.5, PM10 and PM1.0 in µg/m³ (also PMS7003). Pin is the ESP32's TX, pin2 its RX."},
     "hw_watchdog": {"type": "hw_watchdog", "title": "External watchdog (pulse)", "matter": "hidden", "pins": 1,
                      "number": None, "description": "A short pulse every minute for a board's hardware watchdog (AirGradient ONE: GPIO 2)."},
     "sgp41": {"type": "sgp41", "title": "VOC and NOx sensor (SGP41)", "matter": "voc", "pins": 2, "number": None, "i2c": True,
               "description": "I2C VOC and NOx index (1-500, after a minute of learning). Pin is SDA and pin2 is SCL; may share them."},
     "oled": {"type": "oled", "title": "Display (OLED, SH1106 or SSD1306)", "matter": "dimmable", "pins": 2, "i2c": True,
-             "number": "Controller (0 SH1106, 1 SSD1306)", "number2": "Upside down (bit 0) and what it shows (bits 1-9)",
-             "description": "A 128x64 I2C display showing CO2, PM2.5, temperature, humidity, VOC and NOx; Matter switches it and sets its brightness (use power: on). shows: a list of clock, date, co2, pm25, pm10, temperature, humidity, voc, nox (none: CO2, PM2.5, climate, VOC, NOx); upside_down: true. Pin is SDA, pin2 SCL."},
+             "number": "Controller (0 SH1106, 1 SSD1306)", "number2": "Upside down (bit 0), what it shows (bits 1-9, 11), °F (bit 10)",
+             "description": "A 128x64 I2C display showing CO2, PM2.5, temperature, humidity, VOC and NOx; Matter switches it and sets its brightness (use power: on). shows: a list of clock, date, co2, pm1, pm25, pm10, temperature, humidity, voc, nox, and fahrenheit for °F (none: CO2, PM2.5, climate, VOC, NOx); upside_down: true. Pin is SDA, pin2 SCL."},
 }
 BUILTIN_DRIVERS.update(EXTRA_DRIVERS)
-# What an oled can show, in its order on the screen (setting 2, bits 1-9)
-DISPLAY_ITEMS = ["clock", "date", "co2", "pm25", "pm10", "temperature", "humidity", "voc", "nox"]
+# What an oled can show (setting 2, bits 1-11 in this list; bit 10 is the
+# temperature in °F, not a line). On the screen PM1.0 comes before PM2.5.
+DISPLAY_ITEMS = ["clock", "date", "co2", "pm25", "pm10", "temperature", "humidity", "voc", "nox", "fahrenheit", "pm1"]
 BUILTIN_DRIVERS.update(AIR_DRIVERS)
 
 

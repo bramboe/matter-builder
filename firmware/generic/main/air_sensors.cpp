@@ -21,12 +21,15 @@
 
 #include "air_parse.h"
 
+#include <cstdlib>
 #include <cstring>
 
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "driver/i2c_master.h"
 #include "io.h"
 #include "measurements.h"
@@ -81,17 +84,28 @@ int open_uart(int slot, const io::Slot& s) {
 // ---------------------------------------------------------------- SenseAir S8
 
 // Every 5 s: ask for input register 3 (CO2), read the answer 200 ms later.
-// Three missed answers in a row: no value (Matter shows unknown).
+// Three missed answers in a row: no value (Matter shows unknown). The co2
+// command queues requests that go out in place of a reading: a background
+// calibration (HR1 = 0x7C06 after clearing HR0, in fresh air of ~400 ppm)
+// and the ABC period in hours (HR32, 0: off; the sensor's own baseline
+// correction, 180 h from the factory).
+constexpr uint16_t HR_ACK = 0x00, HR_COMMAND = 0x01, HR_ABC_PERIOD = 0x1F;
 struct S8 {
     bool asked = false;
     int64_t next = 0;
     uint8_t failures = 0;
+    uint8_t queue[3][8] = {};  // requests waiting
+    uint8_t queued = 0;
+    uint8_t sent = 0;          // the function of the request just sent (0: a reading)
+    volatile int abc = -2;     // the last ABC period read (-1: no answer, -2: not asked)
+    bool is_s8 = false;
 };
 S8 s8[io::SLOTS];
 
 bool setup_s8(int slot, const io::Slot& s) {
     if (open_uart(slot, s) < 0) return false;
     s8[slot] = S8();
+    s8[slot].is_s8 = true;
     s8[slot].next = esp_timer_get_time() + 2 * SECOND;  // the sensor warms up
     return true;
 }
@@ -103,15 +117,25 @@ void poll_s8(int slot, const io::Slot&, int64_t now) {
     const auto p = static_cast<uart_port_t>(port);
     if (!st.asked) {
         uart_flush_input(p);
-        uart_write_bytes(p, air_parse::S8_READ_CO2, sizeof(air_parse::S8_READ_CO2));
+        if (st.queued) {
+            st.sent = st.queue[0][1];
+            uart_write_bytes(p, st.queue[0], 8);
+            std::memmove(st.queue[0], st.queue[1], sizeof(st.queue) - 8);
+            --st.queued;
+        } else {
+            st.sent = 0;
+            uart_write_bytes(p, air_parse::S8_READ_CO2, sizeof(air_parse::S8_READ_CO2));
+        }
         st.asked = true;
         st.next = now + 200 * MS;
         return;
     }
     st.asked = false;
-    st.next = now + 5 * SECOND;
-    uint8_t answer[7] = {};
-    const int got = uart_read_bytes(p, answer, sizeof(answer), 0);
+    st.next = now + (st.queued ? 300 * MS : 5 * SECOND);
+    uint8_t answer[8] = {};
+    const int got = uart_read_bytes(p, answer, st.sent == 0x06 ? 8 : 7, 0);
+    if (st.sent == 0x03) st.abc = air_parse::s8_register(answer, got);
+    if (st.sent) return;
     const int ppm = air_parse::s8_ppm(answer, got);
     if (ppm < 0) {
         if (++st.failures == 3) io::report_measurement(slot, 0, -1);
@@ -121,13 +145,57 @@ void poll_s8(int slot, const io::Slot&, int64_t now) {
     io::report_measurement(slot, 0, ppm);
 }
 
+// The first S8 connection, or -1
+int first_s8() {
+    for (int i = 0; i < io::SLOTS; ++i) {
+        if (uart_of[i] >= 0 && s8[i].is_s8) return i;
+    }
+    return -1;
+}
+
+void queue_s8(S8& st, uint8_t function, uint16_t reg, uint16_t value) {
+    if (st.queued < 3) air_parse::s8_request(function, reg, value, st.queue[st.queued++]);
+    st.next = 0;  // soon
+}
+
+}  // namespace
+
+std::string command(const std::vector<std::string>& args) {
+    const int slot = first_s8();
+    if (slot < 0) return "no SenseAir S8 connection\n";
+    S8& st = s8[slot];
+    if (args.size() == 2 && args[1] == "calibrate") {
+        queue_s8(st, 0x06, HR_ACK, 0);
+        queue_s8(st, 0x06, HR_COMMAND, 0x7C06);
+        return "calibrating to 400 ppm: the sensor must be in fresh (outdoor) air for it\n";
+    }
+    if (args.size() == 3 && args[1] == "abc") {
+        char* end = nullptr;
+        const long hours = std::strtol(args[2].c_str(), &end, 10);
+        if (*end != '\0' || hours < 0 || hours > 65535) return "co2 abc <hours, 0: off>\n";
+        queue_s8(st, 0x06, HR_ABC_PERIOD, static_cast<uint16_t>(hours));
+        return "ok\n";
+    }
+    if (args.size() == 2 && args[1] == "abc") {
+        st.abc = -2;
+        queue_s8(st, 0x03, HR_ABC_PERIOD, 1);
+        for (int i = 0; i < 30 && st.abc == -2; ++i) vTaskDelay(pdMS_TO_TICKS(100));
+        if (st.abc < 0) return "no answer from the sensor\n";
+        return st.abc == 0 ? "automatic baseline correction: off\n"
+                           : "automatic baseline correction: every " + std::to_string(st.abc) + " hours\n";
+    }
+    return "co2 calibrate|abc [hours]\n";
+}
+
+namespace {
+
 // ---------------------------------------------------------------- PMS5003
 
 // The sensor sends a frame about every second (active mode; air_parse.h).
 // Averaged and sent every 30 s; no frame for 30 s: no value.
 struct Pms {
     air_parse::PmsReader reader;
-    uint32_t pm25_sum = 0, pm10_sum = 0;
+    uint32_t pm1_sum = 0, pm25_sum = 0, pm10_sum = 0;
     uint16_t samples = 0;
     int64_t next = 0;
 };
@@ -148,6 +216,7 @@ void poll_pms(int slot, const io::Slot&, int64_t now) {
     const int got = uart_read_bytes(static_cast<uart_port_t>(port), buffer, sizeof(buffer), 0);
     for (int i = 0; i < got; ++i) {
         if (!st.reader.feed(buffer[i])) continue;
+        st.pm1_sum += st.reader.pm1;
         st.pm25_sum += st.reader.pm25;
         st.pm10_sum += st.reader.pm10;
         ++st.samples;
@@ -157,11 +226,13 @@ void poll_pms(int slot, const io::Slot&, int64_t now) {
     if (st.samples == 0) {
         io::report_measurement(slot, 0, -1);
         io::report_measurement(slot, 1, -1);
+        io::report_measurement(slot, 2, -1);
         return;
     }
     io::report_measurement(slot, 0, (st.pm25_sum + st.samples / 2) / st.samples);  // µg/m³
     io::report_measurement(slot, 1, (st.pm10_sum + st.samples / 2) / st.samples);
-    st.pm25_sum = st.pm10_sum = 0;
+    io::report_measurement(slot, 2, (st.pm1_sum + st.samples / 2) / st.samples);
+    st.pm1_sum = st.pm25_sum = st.pm10_sum = 0;
     st.samples = 0;
 }
 

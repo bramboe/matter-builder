@@ -367,6 +367,7 @@ namespace eem = ElectricalEnergyMeasurement;
 namespace co2 = CarbonDioxideConcentrationMeasurement;
 namespace pm25 = Pm25ConcentrationMeasurement;
 namespace pm10 = Pm10ConcentrationMeasurement;
+namespace pm1 = Pm1ConcentrationMeasurement;
 namespace tvoc = TotalVolatileOrganicCompoundsConcentrationMeasurement;
 using chip::app::DataModel::Nullable;
 
@@ -453,9 +454,8 @@ void update_measurement(int slot, unsigned channel) {
         nullable<float> ugm3;
         if (value >= 0) ugm3 = static_cast<float>(value);
         auto attribute = esp_matter_nullable_float(ugm3);
-        attribute::update(ep, channel == 0 ? pm25::Id : pm10::Id,
-                          channel == 0 ? pm25::Attributes::MeasuredValue::Id : pm10::Attributes::MeasuredValue::Id,
-                          &attribute);
+        static const uint32_t CLUSTERS[] = {pm25::Id, pm10::Id, pm1::Id};  // MeasuredValue is 0 in each
+        attribute::update(ep, CLUSTERS[channel], pm25::Attributes::MeasuredValue::Id, &attribute);
         if (channel == 0) set_air_quality(ep, air_parse::pm25_level(value));
     } else if (io::matter_of(slot) == static_cast<int>(io::Matter::voc)) {
         // The VOC index as the TVOC value (Matter has no unit for an index);
@@ -499,8 +499,8 @@ void update_measurement(int slot, unsigned channel) {
 
 void on_measurement(int slot, unsigned channel) {
     (void) chip::DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t arg) {
-        update_measurement(static_cast<int>(arg >> 1), arg & 1);
-    }, (static_cast<intptr_t>(slot) << 1) | channel);
+        update_measurement(static_cast<int>(arg >> 2), arg & 3);  // channels 0-2
+    }, (static_cast<intptr_t>(slot) << 2) | channel);
 }
 
 void add_energy_meter(endpoint_t* ep, int slot) {
@@ -993,7 +993,7 @@ void add_co2_sensor(endpoint_t* ep) {
     add_climate_sensor(ep);
 }
 
-// Particulate matter: an Air Quality Sensor with PM2.5 and PM10 in µg/m³
+// Particulate matter: an Air Quality Sensor with PM2.5, PM10 and PM1.0 in µg/m³
 void add_particulate_sensor(endpoint_t* ep) {
     add_air_quality_sensor(ep);
     {
@@ -1014,6 +1014,16 @@ void add_particulate_sensor(endpoint_t* ep) {
         config.features.numeric_measurement.min_measured_value = 0.0f;
         config.features.numeric_measurement.max_measured_value = 1000.0f;
         config.features.numeric_measurement.measurement_unit = static_cast<uint8_t>(pm10::MeasurementUnitEnum::kUgm3);
+        c::create(ep, &config, CLUSTER_FLAG_SERVER);
+    }
+    {
+        namespace c = cluster::pm1_concentration_measurement;
+        c::config_t config;
+        config.measurement_medium = static_cast<uint8_t>(pm1::MeasurementMediumEnum::kAir);
+        config.feature_flags = c::feature::numeric_measurement::get_id();
+        config.features.numeric_measurement.min_measured_value = 0.0f;
+        config.features.numeric_measurement.max_measured_value = 1000.0f;
+        config.features.numeric_measurement.measurement_unit = static_cast<uint8_t>(pm1::MeasurementUnitEnum::kUgm3);
         c::create(ep, &config, CLUSTER_FLAG_SERVER);
     }
 }
@@ -1285,6 +1295,7 @@ void after_start() {
                        kind == static_cast<int>(io::Matter::voc)) {
                 update_measurement(i, 0);
                 update_measurement(i, 1);
+                if (kind == static_cast<int>(io::Matter::particulate)) update_measurement(i, 2);
             } else if (kind == static_cast<int>(io::Matter::electrical)) {
                 static const eem::Structs::MeasurementAccuracyRangeStruct::Type range = {0, MAX_ENERGY_MWH};
                 const eem::Structs::MeasurementAccuracyStruct::Type accuracy = {

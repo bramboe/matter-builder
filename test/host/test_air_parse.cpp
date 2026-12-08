@@ -1,3 +1,4 @@
+#include <cstring>
 // The SenseAir S8 and PMS5003 parsing of the generic firmware (air_parse.h)
 #include <cassert>
 #include <cstdio>
@@ -11,6 +12,7 @@ static std::vector<uint8_t> pms_frame(uint16_t pm25, uint16_t pm10) {
     std::vector<uint8_t> f(32, 0);
     f[0] = 0x42, f[1] = 0x4D, f[2] = 0, f[3] = 28;
     f[4] = 0, f[5] = 9;                // PM1.0 CF=1, not used
+    f[10] = 0, f[11] = 7;              // PM1.0 atmospheric
     f[12] = pm25 >> 8, f[13] = pm25 & 0xFF;
     f[14] = pm10 >> 8, f[15] = pm10 & 0xFF;
     uint16_t sum = 0;
@@ -19,7 +21,27 @@ static std::vector<uint8_t> pms_frame(uint16_t pm25, uint16_t pm10) {
     return f;
 }
 
+static void test_s8_requests() {
+    uint8_t f[8];
+    air_parse::s8_request(0x06, 0x0000, 0x0000, f);  // clear the acknowledgement register
+    const uint8_t clear[] = {0xFE, 0x06, 0x00, 0x00, 0x00, 0x00, 0x9D, 0xC5};
+    assert(std::memcmp(f, clear, 8) == 0);
+    air_parse::s8_request(0x06, 0x0001, 0x7C06, f);  // background calibration
+    const uint8_t calibrate[] = {0xFE, 0x06, 0x00, 0x01, 0x7C, 0x06, 0x6C, 0xC7};
+    assert(std::memcmp(f, calibrate, 8) == 0);
+    air_parse::s8_request(0x03, 0x001F, 1, f);  // read the ABC period
+    const uint8_t abc[] = {0xFE, 0x03, 0x00, 0x1F, 0x00, 0x01, 0xA1, 0xC3};
+    assert(std::memcmp(f, abc, 8) == 0);
+    uint8_t answer[7] = {0xFE, 0x03, 0x02, 0x00, 0xB4, 0, 0};  // 180 h
+    const uint16_t crc = air_parse::modbus_crc(answer, 5);
+    answer[5] = crc & 0xFF, answer[6] = crc >> 8;
+    assert(air_parse::s8_register(answer, 7) == 180);
+    answer[6] ^= 1;
+    assert(air_parse::s8_register(answer, 7) == -1);
+}
+
 int main() {
+    test_s8_requests();
     // The request's CRC is what the S8 manual prints (D5 C5)
     const uint16_t crc = air_parse::modbus_crc(air_parse::S8_READ_CO2, 6);
     assert(air_parse::S8_READ_CO2[6] == (crc & 0xFF) && air_parse::S8_READ_CO2[7] == (crc >> 8));
@@ -46,7 +68,7 @@ int main() {
     for (uint8_t b : bytes) {
         if (r.feed(b)) {
             ++good;
-            if (good == 1) assert(r.pm25 == 12 && r.pm10 == 25);
+            if (good == 1) assert(r.pm1 == 7 && r.pm25 == 12 && r.pm10 == 25);
         }
     }
     // The cut-off frame swallows the start of the next one: only the first counts

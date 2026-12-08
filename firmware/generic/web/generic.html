@@ -1341,8 +1341,8 @@ function pickType(type) {
   if (type === 'oled' && $('#ioPower').value === 'off') $('#ioPower').value = 'on';  // dark otherwise
   fillPins(true); updateIoForm();
 }
-// The display's setting 2: bit 0 upside down, bits 1-9 what it shows
-const SHOWS = ['Upside down', 'Clock', 'Date', 'CO2', 'PM2.5', 'PM10', 'Temperature', 'Humidity', 'VOC', 'NOx'];
+// The display's setting 2: bit 0 upside down, bits 1-9 and 11 what it shows, bit 10 °F
+const SHOWS = ['Upside down', 'Clock', 'Date', 'CO2', 'PM2.5', 'PM10', 'Temperature', 'Humidity', 'VOC', 'NOx', 'In °F', 'PM1.0'];
 function showsFromNumber() {
   const n = +$('#ioNumber2').value || 0;
   $('#ioShows').innerHTML = SHOWS.map((s, i) => `<label style="display:flex;align-items:center;gap:6px">

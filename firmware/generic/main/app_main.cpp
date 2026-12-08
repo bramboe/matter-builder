@@ -251,9 +251,9 @@ extern "C" void app_main() {
     ble_device::register_type();  // "ble_command", like a component type
     led_strip::register_types();  // "led_strip" and "led_strip_rgbw": LED strips as colour lights
     measurements::register_types();
-    extra_types::register_types();
+    extra_types::register_types();  // leak, rain, freeze, light, weather, soil, blinds, fans, valves, thermostats
     air_sensors::register_types();  // SenseAir S8, PMS5003, SGP41, external watchdog
-    display::register_types();      // an OLED with the readings  // leak, rain, freeze, light, weather, soil, blinds, fans, valves, thermostats
+    display::register_types();      // an OLED with the readings
     io::register_components();  // component types, before the connections or the spec load
     ble_device::load();
 
@@ -284,6 +284,8 @@ extern "C" void app_main() {
                 rules::command);
     add_command("bledev", "bledev [json|target|service|characteristic|cmd|send|...]  a Bluetooth device to send commands to\n",
                 ble_device::command);
+    add_command("co2", "co2 calibrate|abc [hours]                SenseAir S8: calibrate to 400 ppm, automatic baseline\n",
+                air_sensors::command);
     add_command("time", "time [set <unix>|zone <POSIX TZ>]       the device's clock, for time rules\n",
                 rules::time_command);
     add_command("name", "name [<text>]                           the device's name\n", io::name_command);

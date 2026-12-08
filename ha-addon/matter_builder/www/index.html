@@ -471,14 +471,16 @@ details.boards{margin:8px 0 12px}details.boards summary{cursor:pointer}
 .ed-fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;align-items:start}
 .ed-fields .span2{grid-column:span 2}
 .ed-fields .wide{grid-column:1/-1}
-.ed-group{display:block;margin:0}
-.ed-group+.ed-group{margin-top:18px}
-.ed-group>h4{margin:0 0 6px;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mute)}
-.ed-group>.sub{margin:-2px 0 8px}
-.ed-group>.switch{margin-top:10px}
-.ed-group .toggles+.switch{margin-top:12px}
-.toggles{display:flex;flex-wrap:wrap;gap:6px}
-.toggles button{border:1px solid var(--line,#c8cdd2);background:none;color:var(--fg);border-radius:16px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer}
+.ed-part{padding:16px 0;border-top:1px solid var(--line)}
+.ed-part:first-child{border-top:0;padding-top:4px}
+.ed-part:last-child{padding-bottom:4px}
+.ed-part>h4{margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mute)}
+.ed-part>.sub{margin:-4px 0 12px}
+.ed-part>.switch{margin-top:14px}
+.ed-part>.switch+.switch{margin-top:10px}
+.ed-part .ed-fields{gap:12px}
+.toggles{display:flex;flex-wrap:wrap;gap:8px}
+.toggles button{border:1px solid var(--line,#c8cdd2);background:none;color:var(--fg);border-radius:18px;padding:7px 14px;font:inherit;font-size:13px;cursor:pointer}
 .toggles button.on{background:var(--accent,#2d6a80);border-color:transparent;color:#fff}
 .pin-field{min-width:0}
 .pin-field .field:has([aria-invalid="true"]){border-color:var(--bad)}
@@ -2385,19 +2387,19 @@ class ConfigEditor {
       : this.pinKeys(r).map(key => this.pinField(r, key)).join('');
     const inverted = !this.isI2c(r.type) && !['senseair_s8', 'pms5003', 'hw_watchdog'].includes(r.type) && !isIr(r.type) && this.pinCount(r.type) > 0;
     const help = this.help(r.type);
-    return `<div class="ed-group"><div class="ed-fields">
+    return `<div class="ed-part"><div class="ed-fields">
         <label class="field"><span>${t('name')}</span><input maxlength="23" value="${esc(r.name)}" placeholder="${esc(this.title(r.type))}" oninput="${ref}.setQuiet(${r.slot}, 'name', this.value)"></label>
         <label class="field span2"><span>${t('type')}</span><select onchange="${ref}.set(${r.slot}, 'type', this.value)">
           ${[...new Set([...this.types(), r.type])].map(x => `<option value="${esc(x)}" ${x === r.type ? 'selected' : ''}>${esc(this.title(x))}</option>`).join('')}</select></label>
       </div>${help ? `<div class="sub" style="margin-top:6px">${esc(help)}</div>` : ''}</div>
-      ${wiring || isIr(r.type) ? `<div class="ed-group"><h4>Wiring</h4><div class="ed-fields">${wiring}
+      ${wiring || isIr(r.type) ? `<div class="ed-part"><h4>Wiring</h4><div class="ed-fields">${wiring}
         ${isIr(r.type) ? `<label class="field span2"><span>${t('irCode')}</span><input required data-check="code:${r.slot}" value="${esc(r.code)}" placeholder="${t('irCodeHint')}" maxlength="13" spellcheck="false" oninput="${ref}.setQuiet(${r.slot}, 'code', this.value)"></label>` : ''}</div>
         ${isIr(r.type) && this.irLast !== undefined ? (this.irLast ? `<div class="actions" style="margin-top:6px"><button class="text" onclick="${ref}.set(${r.slot}, 'code', '${esc(this.irLast)}')">${esc(t('useLastCode', this.irLast))}</button></div>`
           : `<div class="sub" style="margin-top:6px">${t('noLastCode')}</div>`) : ''}
         ${inverted ? `<label class="switch"><input type="checkbox" ${r.inverted ? 'checked' : ''} onchange="${ref}.set(${r.slot}, 'inverted', this.checked)"><span class="sub">${t('invertedHelp')}</span></label>` : ''}</div>` : ''}
-      ${settings ? `<div class="ed-group"><h4>Settings</h4><div class="ed-fields">${settings}</div></div>` : ''}
+      ${settings ? `<div class="ed-part"><h4>Settings</h4><div class="ed-fields">${settings}</div></div>` : ''}
       ${r.type === 'oled' ? this.displayFields(r) : ''}
-      ${behaviour ? `<div class="ed-group"><h4>On its own</h4><div class="sub">${t('optionsHelp')}</div><div class="ed-fields">
+      ${behaviour ? `<div class="ed-part"><h4>On its own</h4><div class="sub">${t('optionsHelp')}</div><div class="ed-fields">
         ${optOutput(r.type, d) ? `<label class="field"><span>${t('powerOn')}</span><select onchange="${ref}.set(${r.slot}, 'power', this.value)">
           ${['off', 'on', 'last', 'toggle'].map(m => `<option value="${m}" ${m === (r.power || 'off') ? 'selected' : ''}>${t('power_' + m)}</option>`).join('')}</select></label>
         <label class="field"><span>${t('offAfter')}</span><input type="number" min="0" max="65535" placeholder="never" value="${r.off_after || ''}" oninput="${ref}.setQuiet(${r.slot}, 'off_after', Math.max(0, Math.min(65535, Math.round(+this.value || 0))))"></label>` : ''}
@@ -2430,7 +2432,7 @@ class ConfigEditor {
     const ref = this.ref, n = r.number2 || 0;
     const flip = bit => `${ref}.set(${r.slot}, 'number2', (${ref}.row(${r.slot}).number2 || 0) ^ ${1 << bit})`;
     const lines = DISPLAY_LINES.filter(([bit]) => n & (1 << bit));
-    return `<div class="ed-group"><h4>What it shows</h4>
+    return `<div class="ed-part"><h4>What it shows</h4>
         <div class="sub">${lines.length ? `${lines.length} line${lines.length === 1 ? '' : 's'}${lines.length > 4 ? ': turns pages every 5 s' : lines.length < 3 ? ': in a bigger font' : ''}`
           : 'Nothing chosen: CO2, PM2.5, temperature and humidity, VOC and NOx'}</div>
         <div class="toggles">${DISPLAY_LINES.map(([bit, label]) => `<button type="button" class="${n & (1 << bit) ? 'on' : ''}" aria-pressed="${!!(n & (1 << bit))}" onclick="${flip(bit)}">${label}</button>`).join('')}</div>

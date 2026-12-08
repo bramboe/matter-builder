@@ -1203,7 +1203,7 @@ const TEXT = {
   wSetup: 'Connect the ESP32 to your network', wSetupSteps: ['The ESP32 restarts and opens a Wi-Fi network named “Matter-Builder-…”. Join it with your phone or computer.',
     'The device’s page opens: choose a password, then set your Wi-Fi and, for Thread, the Thread network. (On Wi-Fi you can also pair it over Bluetooth with the Home Assistant app, which brings the Wi-Fi network along.)', 'Once it is on your network it shows up here under Discovered. Then link it.'],
   downloaded: 'Downloaded. Flash it at address 0, then continue.', linkNow: 'Link it now', retry: 'Try again',
-  wLink: 'Link a device', linkHelp: 'Choose a discovered device or enter its device page address. Use the password you set on that page. You’ll confirm the link on the ESP32.',
+  wLink: 'Link a device', linkHelp: 'Choose a discovered device or enter its device page address. Use the password you set on that page. After Link, press the device’s BOOT button briefly within 2 minutes (on an AirGradient ONE: the button on the back), or switch its power off and on three times.',
   pagePassword: 'Device page password', link: 'Link', wrongPassword: 'That is not the password of the device page. Check it and try again.', needAddress: 'Enter the address of the device, such as 1A2B3C4D5E6F7081.local.',
   pressBoot: s => `Now press the device’s BOOT button briefly (${s} s left). Button out of reach? Switch its power off and on three times.`,
   notLinked: 'Not linked: the BOOT button was not pressed in time.', wLinked: 'Linked', linkedText: n => `${n} is linked. Set up what is connected to it next.`, linkedName: n => `${n} is linked.`,

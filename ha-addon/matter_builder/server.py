@@ -2079,7 +2079,7 @@ def share_poll(share_id):
 # and Wi-Fi, its Matter pairing (the code, and a window for one more
 # controller such as Home Assistant) and the settings its firmware declares;
 # nothing that changes access or the firmware
-ALLOWED_COMMANDS = ("io ", "name ", "wifi ssid ", "wifi password ", "wifi ssid-hex ", "wifi password-hex ", "rule ",
+ALLOWED_COMMANDS = ("io ", "name ", "model ", "wifi ssid ", "wifi password ", "wifi ssid-hex ", "wifi password-hex ", "rule ",
                     "bledev ", "cover ", "setpoint ")
 HEX_WIFI = re.compile(r"wifi (ssid|password)-hex ([0-9a-f]+)")
 

@@ -1082,7 +1082,7 @@ const TEXT = {
   online: 'Online', offlineFor: d => `Offline ${d}`, notReachable: 'Not reachable on the network', offline: 'Offline', checking: 'Checking', keyRejected: 'Key refused', configMode: 'Configuration mode',
   updating: 'Updating', updatingPct: n => `Updating · ${n} %`, updateStarting: 'Starting the update…', updateQueued: 'Waiting for its turn',
   opening: n => `Opening the page of ${n}…`, openingAny: 'Opening the page…', openingSlow: 'The device answers slowly (on Thread this can take a few seconds). It opens by itself.',
-  updateTo: v => `Update to ${v}`, edit: 'Edit', openPage: 'Open device page', logs: 'Logs', logsOf: n => `Logs of ${n}`, logLive: 'Live, over the network', logPaused: 'Paused', logPause: 'Pause', logResume: 'Resume', logSave: 'Download', logWaiting: 'Waiting for the device…', logUnsupported: 'This firmware does not keep its log yet: update it to see the log here.', logRestarted: '--- the device restarted ---', logLost: '--- older lines are gone ---', logError: e => `Not reachable: ${e}`, openDirect: 'Open on the device', more: 'More', rename: 'Rename', forget: 'Forget', showKey: 'Show key',
+  updateTo: v => `Update to ${v}`, edit: 'Edit', openPage: 'Open device page', logs: 'Logs', logsOf: n => `Logs of ${n}`, logLive: 'Live, over the network', logPaused: 'Paused', logPause: 'Pause', logResume: 'Resume', logSave: 'Download', logWaiting: 'Waiting for the device…', logUnsupported: 'This firmware does not keep its log yet: update it to see the log here.', logRestarted: '--- the device restarted ---', logLost: '--- older lines are gone ---', logError: e => `Not reachable: ${e}`, openDirect: 'Open on the device', more: 'More', rename: 'Rename', change: 'Change', model: 'Model', modelUnset: 'Not set: the device name is used', modelHelp: 'What the device is, such as “AirGradient ONE”. Apple Home shows it as Model.', modelSaved: 'Model saved: controllers see it after the next restart.', forget: 'Forget', showKey: 'Show key',
   updateAll: n => `Update all (${n})`, nothingConnected: 'Nothing connected yet', connections: 'Connections', firmware: 'Firmware', info: 'Info',
   noIo: 'This firmware has no configurable connections. Its own settings are on its page.',
   form: 'Form', visualEditor: 'Visual editor', duplicate: 'Duplicate', editInYaml: 'Edit in YAML', cancel: 'Cancel',
@@ -4153,6 +4153,15 @@ async function updateProxy(id, file) {
   await refresh();
   loadJob();
 }
+async function setModel(id) {
+  const current = statuses[id]?.io?.model || '';
+  const model = await actionDialog(t('model'), t('modelHelp'), t('save'), current);
+  if (model === null || model === undefined) return;
+  const text = model.trim().replace(/\s+/g, ' ').slice(0, 32);
+  if (!text || text === current) return;
+  try { await proxyCommand(id, `model ${text}`); toast(t('modelSaved')); loadStatuses(); }
+  catch (e) { toast(e.message); }
+}
 async function renameProxy(id) {
   const p = state.proxies.find(x => x.id === id);
   const name = await actionDialog('Rename device', '', 'Rename', p.name);
@@ -4910,6 +4919,8 @@ function renderDevicePanel() {
     ${s && s.io && s.io.ble_pairing !== undefined && s.io.bluetooth !== 'none' ? `<div class="row"><div class="label">${t('blePairing')}<div class="sub">${t('blePairingHelp')}</div></div>
       <label class="switch"><input type="checkbox" aria-label="${t('blePairing')}" ${blePairingShown(p.id, s.io) ? 'checked' : ''} onchange="setBlePairing('${p.id}', this.checked)"></label></div>
       <div class="row"><div class="label">Bluetooth</div><div class="sub">${esc(s.io.ble_pairing ? t('blePairingOn') + ' · ' : '')}${esc(t('ble_' + s.io.bluetooth) || s.io.bluetooth)}</div></div>` : ''}
+    ${s && s.io && s.io.model !== undefined ? `<div class="row"><div class="label">${t('model')}<div class="sub">${esc(s.io.model || t('modelUnset'))}</div><div class="sub">${t('modelHelp')}</div></div>
+      <button class="text" onclick="setModel('${p.id}')">${t('change')}</button></div>` : ''}
     ${r ? `<div class="row"><div class="label">${t('shareDevice').replace('…', '')}<div class="sub">${t('shareIntro')}</div></div>
       <button onclick="shareDevice('${p.id}')">${t('shareDevice')}</button></div>` : ''}
     ${r && !state.standalone ? `<div class="row"><div class="label">${t('addToHa')}<div class="sub">${t('addToHaHelp')}</div></div>

@@ -954,6 +954,7 @@ const TEXT = {
   recipeSetup: 'Wiring and setup',
   recipeMeasurementsFirmware: 'Requires generic firmware 0.1.31 or later.',
   recipeExtraTypesFirmware: 'Requires generic firmware 0.1.38 or later.',
+  recipeAirTypesFirmware: 'Requires generic firmware 0.1.42 or later.',
   wConfigure: 'Configure the device', configureHelp: 'Its name and what is connected. Wi-Fi, Thread and passwords are set on the device itself.',
   octoCommands: 'Bluetooth commands',
   octoCommandsHelp: 'This is the command set for the selected installer. Set bed addresses and PINs on the linked bridge after installation.',
@@ -1663,9 +1664,10 @@ const TYPE_ICON = {
 };
 // The built-in Bluetooth command is available in recipes before a device supplies its driver list.
 const BLE_COMMAND_DRIVER = {type: 'ble_command', title: 'Bluetooth command', pins: 0, matter: 'on_off', number: 'Command (1–8)'};
-// The firmware's own types from generic 0.1.38 (tools/mb_generate.py EXTRA_DRIVERS): a new
-// configuration may use them before any device lists them
-const FIRMWARE_DRIVERS = [{"type": "water_leak", "title": "Water leak sensor", "matter": "leak", "pins": 1, "number": null, "description": "A probe or leak module that pulls the pin to ground when wet. Shown as a water leak detector."}, {"type": "rain_sensor", "title": "Rain sensor", "matter": "rain", "pins": 1, "number": null, "description": "A rain module's digital output (low when wet). Shown as a rain sensor."}, {"type": "freeze_alarm", "title": "Freeze alarm", "matter": "freeze", "pins": 1, "number": null, "description": "A frost thermostat or switch that closes to ground when cold. Shown as a water freeze detector."}, {"type": "bh1750", "title": "Light sensor (BH1750)", "matter": "light", "pins": 2, "number": null, "description": "I2C light sensor in lux. Pin is SDA and pin2 is SCL."}, {"type": "bme280", "title": "Weather sensor (BME280)", "matter": "weather", "pins": 2, "number": null, "description": "I2C temperature, humidity and air pressure (a BMP280 without humidity). Pin is SDA and pin2 is SCL."}, {"type": "soil_moisture", "title": "Soil moisture sensor", "matter": "soil", "pins": 1, "number": "Reading when dry", "number2": "Reading in water", "analog": true, "description": "A capacitive soil sensor on an analog (ADC1) pin. Defaults 2800 dry and 1200 in water."}, {"type": "cover", "title": "Blind or curtain", "matter": "cover", "pins": 2, "number": "Travel time (s)", "description": "A blind or curtain motor on two relays: pin opens (up), pin2 closes (down). Default travel time 20 s."}, {"type": "fan", "title": "Fan", "matter": "fan", "pins": 1, "number": null, "description": "A fan on a relay, on or off."}, {"type": "fan_speed", "title": "Fan with speed (PWM)", "matter": "fan", "pins": 1, "number": null, "description": "A fan's speed by 25 kHz PWM (a 4-pin PC fan, or a MOSFET)."}, {"type": "valve", "title": "Water valve", "matter": "valve", "pins": 1, "number": null, "description": "A water valve on a relay. Off after closes it by itself."}, {"type": "thermostat", "title": "Thermostat (heating)", "matter": "thermostat", "pins": 1, "number": "Temperature from connection", "number2": "Margin (0.1 °C)", "description": "A heater relay the device switches from another connection's temperature. Margin default 0.5 °C."}];
+// The firmware's own types (tools/mb_generate.py EXTRA_DRIVERS from generic 0.1.38, AIR_DRIVERS
+// from 0.1.42; test/addon/test_firmware_drivers.py keeps them the same): a new configuration
+// may use them before any device lists them
+const FIRMWARE_DRIVERS = [{"type": "water_leak", "title": "Water leak sensor", "matter": "leak", "pins": 1, "number": null, "description": "A probe or leak module that pulls the pin to ground when wet. Shown as a water leak detector."}, {"type": "rain_sensor", "title": "Rain sensor", "matter": "rain", "pins": 1, "number": null, "description": "A rain module's digital output (low when wet). Shown as a rain sensor."}, {"type": "freeze_alarm", "title": "Freeze alarm", "matter": "freeze", "pins": 1, "number": null, "description": "A frost thermostat or switch that closes to ground when cold. Shown as a water freeze detector."}, {"type": "bh1750", "title": "Light sensor (BH1750)", "matter": "light", "pins": 2, "number": null, "i2c": true, "description": "I2C light sensor in lux. Pin is SDA and pin2 is SCL."}, {"type": "bme280", "title": "Weather sensor (BME280)", "matter": "weather", "pins": 2, "number": null, "i2c": true, "description": "I2C temperature, humidity and air pressure (a BMP280 without humidity). Pin is SDA and pin2 is SCL."}, {"type": "soil_moisture", "title": "Soil moisture sensor", "matter": "soil", "pins": 1, "number": "Reading when dry", "number2": "Reading in water", "analog": true, "description": "A capacitive soil sensor on an analog (ADC1) pin. Defaults 2800 dry and 1200 in water."}, {"type": "cover", "title": "Blind or curtain", "matter": "cover", "pins": 2, "number": "Travel time (s)", "description": "A blind or curtain motor on two relays: pin opens (up), pin2 closes (down). Default travel time 20 s."}, {"type": "fan", "title": "Fan", "matter": "fan", "pins": 1, "number": null, "description": "A fan on a relay, on or off."}, {"type": "fan_speed", "title": "Fan with speed (PWM)", "matter": "fan", "pins": 1, "number": null, "description": "A fan's speed by 25 kHz PWM (a 4-pin PC fan, or a MOSFET)."}, {"type": "valve", "title": "Water valve", "matter": "valve", "pins": 1, "number": null, "description": "A water valve on a relay. Off after closes it by itself."}, {"type": "thermostat", "title": "Thermostat (heating)", "matter": "thermostat", "pins": 1, "number": "Temperature from connection", "number2": "Margin (0.1 °C)", "description": "A heater relay the device switches from another connection's temperature. Margin default 0.5 °C."}, {"type": "senseair_s8", "title": "SenseAir S8 CO2 sensor", "matter": "air_quality", "pins": 2, "number": null, "description": "UART CO2 sensor (Modbus, 9600 baud). Pin is the ESP32's TX, pin2 its RX."}, {"type": "pms5003", "title": "Particulate matter sensor (PMS5003)", "matter": "particulate", "pins": 2, "number": null, "description": "UART PM2.5, PM10 and PM1.0 in µg/m³ (also PMS7003). Pin is the ESP32's TX, pin2 its RX."}, {"type": "hw_watchdog", "title": "External watchdog (pulse)", "matter": "hidden", "pins": 1, "number": null, "description": "A short pulse every minute for a board's hardware watchdog (AirGradient ONE: GPIO 2)."}, {"type": "sgp41", "title": "VOC and NOx sensor (SGP41)", "matter": "voc", "pins": 2, "number": null, "i2c": true, "description": "I2C VOC and NOx index (1-500, after a minute of learning). Pin is SDA and pin2 is SCL; may share them."}, {"type": "oled", "title": "Display (OLED, SH1106 or SSD1306)", "matter": "dimmable", "pins": 2, "i2c": true, "number": "Controller (0 SH1106, 1 SSD1306)", "number2": "Upside down (bit 0), what it shows (bits 1-9, 11), °F (bit 10)", "description": "A 128x64 I2C display showing CO2, PM2.5, temperature, humidity, VOC and NOx; Matter switches it and sets its brightness (use power: on). shows: a list of clock, date, co2, pm1, pm25, pm10, temperature, humidity, voc, nox, and fahrenheit for °F (none: CO2, PM2.5, climate, VOC, NOx); upside_down: true. Pin is SDA, pin2 SCL."}];
 const connectionDriver = (type, drivers) => drivers.find(d => d.type === type) ||
   (type === BLE_COMMAND_DRIVER.type ? BLE_COMMAND_DRIVER : null) || FIRMWARE_DRIVERS.find(d => d.type === type) || null;
 const MATTER_ICON = {on_off: 'relay', dimmable: 'led', color: 'led', button: 'button', contact: 'contact', occupancy: 'motion', climate: 'sht4x',
@@ -2268,14 +2270,18 @@ class ConfigEditor {
   }
 
   // Who else uses a pin; IR codes of the same kind share their LED or receiver
+  // I2C sensors and displays may share their SDA and SCL pins (one bus)
+  isI2c(type) { const d = this.driver(type); return ['sht4x', 'scd4x', 'bh1750', 'bme280'].includes(type) || !!(d && d.i2c); }
   usedBy(pin, slot, type = this.row(slot)?.type) {
     const r = this.rows.find(x => x.slot !== slot && this.pinCount(x.type) > 0 && !(isIr(type) && x.type === type) &&
+      !(this.isI2c(type) && this.isI2c(x.type)) &&
       (x.pin === pin || (this.pinCount(x.type) === 2 && x.pin2 === pin)));
     return r ? ((r.name || '').trim() || this.title(r.type)) : null;
   }
   pinKeys(r) { return ['pin', 'pin2'].slice(0, this.pinCount(r.type)); }
   pinRole(r, key) {
-    if (['sht4x', 'scd4x', 'bh1750', 'bme280'].includes(r.type)) return key === 'pin' ? 'SDA (data)' : 'SCL (clock)';
+    if (this.isI2c(r.type)) return key === 'pin' ? 'SDA (data)' : 'SCL (clock)';
+    if (['senseair_s8', 'pms5003'].includes(r.type)) return key === 'pin' ? 'TX (to sensor RX)' : 'RX (from sensor TX)';
     if (r.type === 'cover') return key === 'pin' ? 'Up (opens)' : 'Down (closes)';
     if (r.type === 'soil_moisture') return 'Analog input';
     if (this.pinCount(r.type) === 2) return key === 'pin' ? 'Pin 1' : 'Pin 2';
@@ -2348,6 +2354,14 @@ class ConfigEditor {
     this.changed();
   }
   setQuiet(slot, key, value) { this.row(slot)[key] = value; this.changed(false); }
+  // The display's setting 2 as checkboxes: bit 0 upside down, 1-9 and 11 what it shows, 10 °F
+  showsField(r) {
+    const n = r.number2 || 0;
+    return `<div class="field"><span>Shows (none ticked: CO2, PM2.5, climate, VOC, NOx)</span>
+      <div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px">${DISPLAY_SHOWS.map((label, bit) =>
+        `<label style="display:flex;align-items:center;gap:6px"><input type="checkbox" ${n & (1 << bit) ? 'checked' : ''}
+          onchange="${this.ref}.setQuiet(${r.slot}, 'number2', (${this.ref}.row(${r.slot}).number2 || 0) ^ ${1 << bit})"><span>${label}</span></label>`).join('')}</div></div>`;
+  }
   // Groups: connections in one group are one device in Matter (Apple Home: one
   // accessory with its parts; Home Assistant: one device)
   async setGrouping(on) {
@@ -2511,7 +2525,7 @@ class ConfigEditor {
           ${isBle(r.type) ? `<label class="field"><span>${t('mac')}</span><input required data-check="mac:${r.slot}" value="${esc(r.mac)}" placeholder="${t('macHint')}" maxlength="17" spellcheck="false" oninput="${ref}.setQuiet(${r.slot}, 'mac', this.value)"></label>`
             : this.pinKeys(r).map(key => this.pinField(r, key)).join('')}
           ${this.driver(r.type) && this.driver(r.type).number ? `<label class="field"><span>${esc(this.driver(r.type).number)}</span><input type="number" min="0" max="65535" value="${r.number || 0}" oninput="${ref}.setQuiet(${r.slot}, 'number', +this.value)"></label>` : ''}
-          ${this.driver(r.type) && this.driver(r.type).number2 ? `<label class="field"><span>${esc(this.driver(r.type).number2)}</span><input type="number" min="0" max="65535" value="${r.number2 || 0}" oninput="${ref}.setQuiet(${r.slot}, 'number2', +this.value)"></label>` : ''}
+          ${r.type === 'oled' ? this.showsField(r) : this.driver(r.type) && this.driver(r.type).number2 ? `<label class="field"><span>${esc(this.driver(r.type).number2)}</span><input type="number" min="0" max="65535" value="${r.number2 || 0}" oninput="${ref}.setQuiet(${r.slot}, 'number2', +this.value)"></label>` : ''}
           ${isIr(r.type) ? `<label class="field"><span>${t('irCode')}</span><input required data-check="code:${r.slot}" value="${esc(r.code)}" placeholder="${t('irCodeHint')}" maxlength="13" spellcheck="false" oninput="${ref}.setQuiet(${r.slot}, 'code', this.value)"></label>` : ''}
           <label class="field"><span>${t('name')}</span><input maxlength="23" value="${esc(r.name)}" placeholder="${esc(this.title(r.type))}" oninput="${ref}.setQuiet(${r.slot}, 'name', this.value)"></label>
           ${optOutput(r.type, this.driver(r.type)) ? `<label class="field"><span>${t('powerOn')}</span><select onchange="${ref}.set(${r.slot}, 'power', this.value)">
@@ -2644,6 +2658,11 @@ const measurementRecipe = it => it.kind === 'recipe' &&
 // A recipe with a type of generic 0.1.38 (leak, blinds, thermostats …)
 const extraTypesRecipe = it => it.kind === 'recipe' &&
   (it.connections || []).some(connection => FIRMWARE_DRIVERS.some(d => d.type === connection.type));
+// The display's choices (setting 2), by bit; tools/mb_generate.py DISPLAY_ITEMS by name
+const DISPLAY_SHOWS = ['Upside down', 'Clock', 'Date', 'CO2', 'PM2.5', 'PM10', 'Temperature', 'Humidity', 'VOC', 'NOx', 'In °F', 'PM1.0'];
+// A recipe with the AirGradient types (S8, PMS5003, SGP41, display …) needs generic 0.1.42
+const airTypesRecipe = it => it.kind === 'recipe' &&
+  (it.connections || []).some(connection => ['senseair_s8', 'pms5003', 'hw_watchdog', 'sgp41', 'oled'].includes(connection.type));
 // Fan, valve and thermostat do not fit the ESP32-C3's firmware
 const NOT_ON_C3 = ['fan', 'fan_speed', 'valve', 'thermostat'];
 
@@ -2653,6 +2672,7 @@ function catalogVariants(it) {
   const generic = catalogItems().find(x => x.official && x.kind === 'firmware' && x.app === 'mb_generic');
   if (measurementRecipe(it) && (!generic || newer('0.1.31', generic.version))) return [];
   if (extraTypesRecipe(it) && (!generic || newer('0.1.38', generic.version))) return [];
+  if (airTypesRecipe(it) && (!generic || newer('0.1.42', generic.version))) return [];
   const c3Less = (it.connections || []).some(connection => NOT_ON_C3.includes(connection.type));
   return (generic ? catalogVariants(generic) : []).filter(v => (!catalogBleRequired(it) || BOARDS[v.chip]?.bluetooth) &&
     !(c3Less && v.chip === 'esp32c3'));
@@ -2706,7 +2726,8 @@ function catalogCompatibility(it, variants) {
 }
 
 const catalogBoardNotice = it => `<div class="sub">${t(it.custom_build ? 'catalogCustomBuild'
-  : measurementRecipe(it) ? 'recipeMeasurementsFirmware' : extraTypesRecipe(it) ? 'recipeExtraTypesFirmware'
+  : measurementRecipe(it) ? 'recipeMeasurementsFirmware' : airTypesRecipe(it) ? 'recipeAirTypesFirmware'
+  : extraTypesRecipe(it) ? 'recipeExtraTypesFirmware'
   : 'catalogBoardsUnknown')}</div>`;
 
 function catalogBoardFacts(it, boards, experimental) {

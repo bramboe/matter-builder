@@ -112,7 +112,9 @@ def recipes(repo, branch, folder):
         out.append({"id": f"{repo}/{entry['name'][:-5]}", "title": spec["name"], "text": text,
                     "description": summary[1].strip()[:180] if summary else "",
                     "connections": spec["connections"], "requires": spec.get("requires", []),
-                    "custom_build": bool(spec.get("components"))})
+                    "custom_build": bool(spec.get("components")),
+                    # A board other than the default: made for that board only (the page filters)
+                    **({"board": spec["board"]} if spec.get("board") else {})})
     return out
 
 

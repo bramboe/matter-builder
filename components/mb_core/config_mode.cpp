@@ -239,6 +239,7 @@ void start_ap() {
     config.ap.authmode = WIFI_AUTH_OPEN;
     config.ap.max_connection = 3;
     config.ap.channel = 6;
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);  // the access point is for now: not stored, so a normal start has none
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));  // the station side only scans (wifi scan)
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &config));
     ESP_ERROR_CHECK(esp_wifi_start());

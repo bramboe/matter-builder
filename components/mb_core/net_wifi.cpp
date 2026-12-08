@@ -197,6 +197,15 @@ void apply_page_network(intptr_t) {
 
 // Call after the Matter stack has started: it has set up Wi-Fi
 void start() {
+    // The Wi-Fi settings keep their mode: an access point from an earlier setup
+    // came back after every start as an open "ESP_XXXXXX" network (no address,
+    // nothing behind it, but confusing). Outside configuration mode the device
+    // is a station only.
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    if (!config_mode::active() && esp_wifi_get_mode(&mode) == ESP_OK && (mode == WIFI_MODE_APSTA || mode == WIFI_MODE_AP)) {
+        ESP_LOGW(TAG, "Wi-Fi access point left on from before: switching it off");
+        esp_wifi_set_mode(WIFI_MODE_STA);
+    }
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, on_event, nullptr));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr));
     // Modem sleep: required while Bluetooth is on, and it saves power

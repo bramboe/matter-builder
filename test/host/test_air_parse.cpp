@@ -62,6 +62,14 @@ int main() {
     for (uint8_t b : clean) good += r2.feed(b);
     assert(good == 2 && r2.pm25 == 300 && r2.pm10 == 410);
 
+    // Air quality levels (Matter's AirQualityEnum)
+    assert(air_parse::co2_level(-1) == 0 && air_parse::co2_level(450) == 1 && air_parse::co2_level(800) == 1);
+    assert(air_parse::co2_level(801) == 2 && air_parse::co2_level(1200) == 3 && air_parse::co2_level(1800) == 4);
+    assert(air_parse::co2_level(3000) == 5 && air_parse::co2_level(6000) == 6);
+    assert(air_parse::pm25_level(-1) == 0 && air_parse::pm25_level(8) == 1 && air_parse::pm25_level(15) == 2);
+    assert(air_parse::pm25_level(25) == 3 && air_parse::pm25_level(40) == 4 && air_parse::pm25_level(70) == 5);
+    assert(air_parse::pm25_level(200) == 6);
+
     std::puts("air parse: ok");
     return 0;
 }

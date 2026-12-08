@@ -57,4 +57,27 @@ struct PmsReader {
     }
 };
 
+// Air quality levels as Matter's AirQualityEnum: 0 unknown, 1 good, 2 fair,
+// 3 moderate, 4 poor, 5 very poor, 6 extremely poor
+
+// From CO2 in ppm (indoor bands: outdoor air is about 420 ppm)
+inline uint8_t co2_level(long ppm) {
+    if (ppm < 0) return 0;
+    static const long upper[] = {800, 1000, 1500, 2000, 5000};
+    for (int i = 0; i < 5; ++i) {
+        if (ppm <= upper[i]) return static_cast<uint8_t>(i + 1);
+    }
+    return 6;
+}
+
+// From PM2.5 in µg/m³ (the European Air Quality Index bands)
+inline uint8_t pm25_level(long ugm3) {
+    if (ugm3 < 0) return 0;
+    static const long upper[] = {10, 20, 25, 50, 75};
+    for (int i = 0; i < 5; ++i) {
+        if (ugm3 <= upper[i]) return static_cast<uint8_t>(i + 1);
+    }
+    return 6;
+}
+
 }  // namespace air_parse

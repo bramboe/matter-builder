@@ -291,7 +291,9 @@ connections:
   ESP32's TX, `pin2` its RX. Each takes a UART of its own. `hw_watchdog`
   pulses a pin every minute for a board's hardware watchdog and has no
   Matter endpoint. On the ESP32-C3 the serial console moved to USB, which
-  frees GPIO 20 and 21; GPIO 2 can be used as an output. Recipe:
+  frees GPIO 20 and 21; GPIO 2 can be used as an output. A CO2 or
+  particulate sensor also reports an air quality level (good to extremely
+  poor): CO2 up to 800/1000/1500/2000/5000 ppm, PM2.5 up to 10/20/25/50/75 µg/m³. Recipe:
   `examples/airgradient-one-v9.yaml` (AirGradient ONE, PCB version 9; the
   SGP41 and the display are not supported yet).
 

@@ -14,6 +14,7 @@
 #include <data_model_provider/clusters/electrical_energy_measurement/integration.h>
 #include <data_model_provider/clusters/electrical_power_measurement/integration.h>
 
+#include <app/clusters/air-quality-server/AirQualityCluster.h>
 #include <app/clusters/boolean-state-server/BooleanStateCluster.h>
 #include <app/clusters/illuminance-measurement-server/IlluminanceMeasurementCluster.h>
 #include <app/clusters/window-covering-server/window-covering-server.h>
@@ -41,6 +42,7 @@
 #include <app/clusters/valve-configuration-and-control-server/CodegenIntegration.h>
 #include <app/clusters/valve-configuration-and-control-server/ValveConfigurationAndControlCluster.h>
 #endif
+#include "air_parse.h"
 #include "io.h"
 #include "rules.h"
 #include "matter_info.h"
@@ -422,6 +424,20 @@ public:
 PulsePower pulse_power[io::SLOTS];
 std::optional<epm::Instance> power_cluster[io::SLOTS];
 
+// The Air Quality cluster of a CO2 or particulate sensor: a level from the
+// measurement (air_parse.h), unknown without one
+void set_air_quality(uint16_t ep, uint8_t level) {
+    auto* c = cluster_on<AirQualityCluster>(ep, AirQuality::Id);
+    if (c == nullptr) {
+        ESP_LOGW(TAG, "Endpoint %u: no Air Quality cluster", ep);
+        return;
+    }
+    const auto status = c->SetAirQuality(static_cast<AirQuality::AirQualityEnum>(level));
+    if (status != chip::Protocols::InteractionModel::Status::Success) {
+        ESP_LOGW(TAG, "Endpoint %u: air quality %u refused", ep, level);
+    }
+}
+
 void update_measurement(int slot, unsigned channel) {
     const uint16_t ep = endpoint_of[slot];
     if (!ep) return;
@@ -431,6 +447,7 @@ void update_measurement(int slot, unsigned channel) {
         if (value >= 0) ppm = static_cast<float>(value);
         auto attribute = esp_matter_nullable_float(ppm);
         attribute::update(ep, co2::Id, co2::Attributes::MeasuredValue::Id, &attribute);
+        set_air_quality(ep, air_parse::co2_level(value));
     } else if (io::matter_of(slot) == static_cast<int>(io::Matter::particulate)) {
         nullable<float> ugm3;
         if (value >= 0) ugm3 = static_cast<float>(value);
@@ -438,6 +455,7 @@ void update_measurement(int slot, unsigned channel) {
         attribute::update(ep, channel == 0 ? pm25::Id : pm10::Id,
                           channel == 0 ? pm25::Attributes::MeasuredValue::Id : pm10::Attributes::MeasuredValue::Id,
                           &attribute);
+        if (channel == 0) set_air_quality(ep, air_parse::pm25_level(value));
     } else if (io::matter_of(slot) == static_cast<int>(io::Matter::light) && channel == 0) {
         // MeasuredValue is 10 000 × log10(lux) + 1 (0: too dark to measure)
         chip::app::DataModel::Nullable<uint16_t> measured;
@@ -936,9 +954,22 @@ void add_climate_sensor(endpoint_t* ep) {
     endpoint::humidity_sensor::add(ep, &humidity);
 }
 
-void add_co2_sensor(endpoint_t* ep) {
+// An Air Quality Sensor whose level can take every value (set_air_quality):
+// without these features Fair, Moderate, Very poor and Extremely poor are refused
+void add_air_quality_sensor(endpoint_t* ep) {
     endpoint::air_quality_sensor::config_t air;
     endpoint::air_quality_sensor::add(ep, &air);
+    namespace feature = cluster::air_quality::feature;
+    if (cluster_t* c = cluster::get(ep, AirQuality::Id)) {
+        feature::fair::add(c);
+        feature::moderate::add(c);
+        feature::very_poor::add(c);
+        feature::extremely_poor::add(c);
+    }
+}
+
+void add_co2_sensor(endpoint_t* ep) {
+    add_air_quality_sensor(ep);
     namespace concentration = cluster::carbon_dioxide_concentration_measurement;
     concentration::config_t config;
     config.measurement_medium = static_cast<uint8_t>(co2::MeasurementMediumEnum::kAir);
@@ -952,8 +983,7 @@ void add_co2_sensor(endpoint_t* ep) {
 
 // Particulate matter: an Air Quality Sensor with PM2.5 and PM10 in µg/m³
 void add_particulate_sensor(endpoint_t* ep) {
-    endpoint::air_quality_sensor::config_t air;
-    endpoint::air_quality_sensor::add(ep, &air);
+    add_air_quality_sensor(ep);
     {
         namespace c = cluster::pm25_concentration_measurement;
         c::config_t config;

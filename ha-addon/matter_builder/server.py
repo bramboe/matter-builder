@@ -1797,10 +1797,15 @@ WAITING_RECHECK = 15  # a new device while a downloaded file's key waits: asked 
 found_misses = {}
 
 
+DOWNLOAD_FRESH = 30 * 60  # a file downloaded this recently is probably being flashed now
+
+
 def download_waiting(app):
-    """A downloaded file for this app whose key no device has answered to yet."""
+    """A file for this app downloaded lately whose key no device has answered to yet."""
+    since = time.time() - DOWNLOAD_FRESH
     with pending_lock:
-        return any(v.get("download") and v.get("app") == app for v in load_prelinked().values())
+        return any(v.get("download") and v.get("app") == app and v.get("added", 0) > since
+                   for v in load_prelinked().values())
 
 
 def found_sweep():
@@ -1809,8 +1814,16 @@ def found_sweep():
         with lock:
             devices = [dict(d) for d in found.values()]
         for device in devices:
-            recheck = WAITING_RECHECK if download_waiting(device.get("app")) else FOUND_RECHECK
-            if time.time() - device.get("seen", 0) < recheck or linked(device["id"], device["host"], device["address"]):
+            waiting = download_waiting(device.get("app"))
+            if time.time() - device.get("seen", 0) < (WAITING_RECHECK if waiting else FOUND_RECHECK):
+                continue
+            if linked(device["id"], device["host"], device["address"]):
+                # flashed again with a downloaded file: link_prelinked takes it over
+                if waiting and link_prelinked(device):
+                    print(f"{device['app']} {device['id']} flashed again: linked with its new key", flush=True)
+                with lock:
+                    if device["id"] in found:
+                        found[device["id"]]["seen"] = int(time.time())
                 continue
             try:
                 answer = device_info(device["address"])
@@ -2849,9 +2862,17 @@ def link_prelinked(device):
     with pending_lock:
         prelinked = load_prelinked()
     entry = prelinked.get(key)
-    if linked(device["id"], device["host"], device["address"]):
-        return None
     host = device["address"]
+    # Linked before and flashed again: its old key is gone (401). Then the new
+    # file's key takes over, under the same proxy id so nothing else changes
+    existing = next((p for p in load_proxies() if p.get("device_id") == device["id"]
+                     or p["host"] in (device["host"], device["address"])), None)
+    if existing:
+        if not entry and not download_waiting(device.get("app")):
+            return None
+        status, _ = request(host, "/cmd", existing["token"], b"json")
+        if status != 401:
+            return None  # still answers to its key, or not answering now
     # Installed from a downloaded file: the board was not known, so each recent
     # download's key is tried, newest first; only the right one is accepted
     tries = [(key, entry)] if entry else sorted(
@@ -2863,8 +2884,10 @@ def link_prelinked(device):
             break
     else:
         return None  # not answering yet, or flashed again since: Link by hand still works
-    proxy = {"id": secrets.token_hex(4), "name": proxy_name(host, entry["token"]), "host": host,
+    proxy = {"id": existing["id"] if existing else secrets.token_hex(4), "name": proxy_name(host, entry["token"]), "host": host,
              "token": entry["token"], "added": int(time.time()), "device_id": device["id"], "app": device.get("app")}
+    if existing:
+        proxy.update({k: existing[k] for k in ("auto_update", "local") if k in existing})
     if entry.get("download"):
         proxy["board"] = key  # the downloaded file's key: the wizard waiting for it finds the device by it
     recipe = pending_recipe_take(device["id"], device.get("app"))
@@ -2876,7 +2899,7 @@ def link_prelinked(device):
             log(f"{proxy['name']}: the recipe did not run on the device ({done.strip()[:80]}): apply it from the list")
     if recipe:
         proxy["recipe"] = recipe
-    proxies = [p for p in load_proxies() if p.get("device_id") != device["id"]]
+    proxies = [p for p in load_proxies() if p.get("device_id") != device["id"] and (not existing or p["id"] != existing["id"])]
     save_proxies(proxies + [proxy])
     with pending_lock:
         prelinked = load_prelinked()

@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -211,8 +212,31 @@ class LinkedWhenItShowsUp(unittest.TestCase):
         self.assertEqual((proxy["token"], proxy["device_id"]), ("a" * 48, "ACEBE6C94F8C"))
         self.assertEqual(proxy["board"], "DLAAAA")  # the wizard waiting for this file finds it by its key
         self.assertEqual(sorted(server.load_prelinked()), ["DLBBBB", "DLCCCC"])
-        self.assertTrue(server.download_waiting("mb_generic"))  # DLBBBB still waits
+        self.assertFalse(server.download_waiting("mb_generic"))  # DLBBBB is from long ago
+
+    def test_a_fresh_download_waits(self):
+        now = int(time.time())
+        server.save_prelinked({"DLAAAA": {"token": "a" * 48, "added": now, "app": "mb_generic", "download": True}})
+        self.assertTrue(server.download_waiting("mb_generic"))
         self.assertFalse(server.download_waiting("mb_generic_esp32"))
+
+    def linked_before(self):
+        server.save_proxies([{"id": "p1", "name": "Office", "host": "fd7e::1", "token": "o" * 48,
+                              "added": 1, "device_id": "ACEBE6C94F8C", "app": "mb_generic", "auto_update": True}])
+        server.save_prelinked({"DLAAAA": {"token": "a" * 48, "added": int(time.time()), "app": "mb_generic", "download": True}})
+        self.replies[("a" * 48, b"json")] = (200, "{}")
+
+    def test_flashed_again_takes_the_new_key_under_the_same_id(self):
+        self.linked_before()
+        proxy = server.link_prelinked(self.device)
+        self.assertEqual((proxy["id"], proxy["token"], proxy["board"], proxy["auto_update"]), ("p1", "a" * 48, "DLAAAA", True))
+        self.assertEqual([p["token"] for p in server.load_proxies()], ["a" * 48])
+
+    def test_still_answering_to_its_key_is_left_alone(self):
+        self.linked_before()
+        self.replies[("o" * 48, b"json")] = (200, "{}")
+        self.assertIsNone(server.link_prelinked(self.device))
+        self.assertEqual(server.load_proxies()[0]["token"], "o" * 48)
 
     def test_unknown_device_with_no_matching_download_is_left_alone(self):
         server.save_prelinked({"DLAAAA": {"token": "a" * 48, "added": 1, "app": "mb_generic", "download": True}})

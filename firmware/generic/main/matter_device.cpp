@@ -1202,6 +1202,9 @@ void create_endpoints() {
             namespace bdbi = cluster::bridged_device_basic_information::attribute;
             cluster_t* info = cluster::get(ep, BridgedDeviceBasicInformation::Id);
             bdbi::create_node_label(info, const_cast<char*>(label.c_str()), label.size());
+            // Apple Home names a bridged device after its ProductName, not its
+            // NodeLabel: without one it calls every part "<device> 2", "<device> 3"
+            bdbi::create_product_name(info, const_cast<char*>(label.c_str()), label.size());
             bdbi::create_vendor_name(info, const_cast<char*>(mb_core::app().vendor_name),
                                      std::strlen(mb_core::app().vendor_name));
         }
@@ -1225,6 +1228,7 @@ void create_endpoints() {
         cluster_t* info = cluster::get(ep, BridgedDeviceBasicInformation::Id);
         const char* label = rules::name(i);
         bdbi::create_node_label(info, const_cast<char*>(label), std::strlen(label));
+        bdbi::create_product_name(info, const_cast<char*>(label), std::strlen(label));
         bdbi::create_vendor_name(info, const_cast<char*>(mb_core::app().vendor_name),
                                  std::strlen(mb_core::app().vendor_name));
         endpoint::on_off_plug_in_unit::config_t plug;

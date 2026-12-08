@@ -24,6 +24,7 @@
 #include "io.h"
 #include "measurements.h"
 #include "air_sensors.h"
+#include "display.h"
 #include "extra_types.h"
 #include "led_strip.h"
 #include "rules.h"
@@ -251,7 +252,8 @@ extern "C" void app_main() {
     led_strip::register_types();  // "led_strip" and "led_strip_rgbw": LED strips as colour lights
     measurements::register_types();
     extra_types::register_types();
-    air_sensors::register_types();  // SenseAir S8, PMS5003, external watchdog  // leak, rain, freeze, light, weather, soil, blinds, fans, valves, thermostats
+    air_sensors::register_types();  // SenseAir S8, PMS5003, SGP41, external watchdog
+    display::register_types();      // an OLED with the readings  // leak, rain, freeze, light, weather, soil, blinds, fans, valves, thermostats
     io::register_components();  // component types, before the connections or the spec load
     ble_device::load();
 

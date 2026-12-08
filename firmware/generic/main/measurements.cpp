@@ -177,7 +177,19 @@ void poll_pulse(int slot, const io::Slot& config, int64_t now) {
 
 }  // namespace
 
-i2c_master_dev_handle_t i2c_device(int sda, int scl, uint8_t address) {
+// One bus per pair of pins: connections on the same SDA and SCL (an SHT4x,
+// an SGP41 and a display on one board) share it, each as a device of its own
+i2c_master_bus_handle_t i2c_bus(int sda, int scl) {
+    struct Bus {
+        int sda, scl;
+        i2c_master_bus_handle_t handle;
+    };
+    static Bus buses[4] = {};
+    static int count = 0;
+    for (int i = 0; i < count; ++i) {
+        if (buses[i].sda == sda && buses[i].scl == scl) return buses[i].handle;
+    }
+    if (count == 4) return nullptr;
     i2c_master_bus_config_t config = {};
     config.i2c_port = -1;
     config.sda_io_num = static_cast<gpio_num_t>(sda);
@@ -185,18 +197,21 @@ i2c_master_dev_handle_t i2c_device(int sda, int scl, uint8_t address) {
     config.clk_source = I2C_CLK_SRC_DEFAULT;
     config.glitch_ignore_cnt = 7;
     config.flags.enable_internal_pullup = true;
-
     i2c_master_bus_handle_t bus = nullptr;
     if (i2c_new_master_bus(&config, &bus) != ESP_OK) return nullptr;
+    buses[count++] = {sda, scl, bus};
+    return bus;
+}
+
+i2c_master_dev_handle_t i2c_device(int sda, int scl, uint8_t address, uint32_t speed_hz) {
+    i2c_master_bus_handle_t bus = i2c_bus(sda, scl);
+    if (bus == nullptr) return nullptr;
     i2c_device_config_t device = {};
     device.dev_addr_length = I2C_ADDR_BIT_LEN_7;
     device.device_address = address;
-    device.scl_speed_hz = 100000;
+    device.scl_speed_hz = speed_hz;
     i2c_master_dev_handle_t handle = nullptr;
-    if (i2c_master_bus_add_device(bus, &device, &handle) != ESP_OK) {
-        i2c_del_master_bus(bus);
-        return nullptr;
-    }
+    if (i2c_master_bus_add_device(bus, &device, &handle) != ESP_OK) return nullptr;
     return handle;
 }
 
@@ -210,8 +225,10 @@ uint8_t sensirion_crc(const uint8_t* word) {
 }
 
 void register_types() {
-    io::register_driver({"scd4x", "SCD4x CO2 sensor", io::Matter::air_quality, 2, nullptr,
-                         setup_scd, poll_scd, nullptr, nullptr});
+    io::Driver scd = {"scd4x", "SCD4x CO2 sensor", io::Matter::air_quality, 2, nullptr,
+                      setup_scd, poll_scd, nullptr, nullptr};
+    scd.i2c = true;
+    io::register_driver(scd);
     io::register_driver({"pulse_meter", "Energy pulse meter", io::Matter::electrical, 1, "Pulses per kWh",
                          setup_pulse, poll_pulse, nullptr, nullptr});
 }

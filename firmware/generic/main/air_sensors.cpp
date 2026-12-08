@@ -6,9 +6,13 @@
 //                    the sensor's RX), pin2: its RX (from the sensor's TX)
 //   pms5003          particulate matter from a Plantower PMS5003 (or PMS7003)
 //                    over UART: PM2.5 and PM10 in µg/m³. Pins as above
-//   hw_watchdog     a pulse on a pin every minute, for boards with a
+//   hw_watchdog      a pulse on a pin every minute, for boards with a
 //                    hardware watchdog that resets the ESP32 when not fed
 //                    (the AirGradient ONE on GPIO2)
+//   sgp41            VOC and NOx index from a Sensirion SGP41 over I2C (pin
+//                    SDA, pin2 SCL, shared with other I2C connections),
+//                    compensated with the temperature and humidity of
+//                    another connection when there is one
 //
 // Each serial sensor takes a UART of its own; the ESP32-C3 has two, which is
 // why its console is on USB there (sdkconfig.defaults.esp32c3).
@@ -23,8 +27,11 @@
 #include "driver/uart.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "driver/i2c_master.h"
 #include "io.h"
+#include "measurements.h"
 #include "sdkconfig.h"
+#include "third_party/sensirion_gas_index/sensirion_gas_index_algorithm.h"
 #include "soc/soc_caps.h"
 
 #ifndef SOC_UART_HP_NUM
@@ -186,6 +193,90 @@ void poll_watchdog(int slot, const io::Slot& s, int64_t now) {
     }
 }
 
+// ---------------------------------------------------------------- SGP41
+
+// Every second: the raw VOC and NOx signals (measure_raw_signals 0x2619, with
+// humidity and temperature), read 50 ms later, through Sensirion's gas index
+// algorithm. The first 10 s are conditioning (0x2612), which the NOx pixel
+// needs. VOC index to channel 0, NOx index to channel 1, every 10 s; both
+// stay 0 (learning) for the first minute or so.
+constexpr uint8_t SGP41_ADDRESS = 0x59;
+struct Sgp {
+    i2c_master_dev_handle_t device = nullptr;
+    GasIndexAlgorithmParams voc, nox;
+    int64_t next = 0, report = 0, conditioning_until = 0;
+    bool asked = false;
+    uint8_t failures = 0;
+    int32_t voc_index = 0, nox_index = 0;
+};
+Sgp* sgp[io::SLOTS] = {};  // only for SGP41 connections (the algorithm state is 300 bytes)
+
+bool setup_sgp41(int slot, const io::Slot& s) {
+    if (sgp[slot] == nullptr) sgp[slot] = new Sgp();
+    Sgp& g = *sgp[slot];
+    g.device = measurements::i2c_device(s.pin, s.pin2, SGP41_ADDRESS);
+    if (g.device == nullptr) return false;
+    GasIndexAlgorithm_init(&g.voc, GasIndexAlgorithm_ALGORITHM_TYPE_VOC);
+    GasIndexAlgorithm_init(&g.nox, GasIndexAlgorithm_ALGORITHM_TYPE_NOX);
+    const int64_t now = esp_timer_get_time();
+    g.next = now + SECOND;
+    g.conditioning_until = now + 11 * SECOND;
+    g.report = now + 10 * SECOND;
+    return true;
+}
+
+// Humidity and temperature for the compensation: of the first other
+// connection that measures them, else the sensor's defaults (50 %, 25 °C)
+void compensation(int self, long& centi_percent, long& centi_celsius) {
+    centi_percent = 5000, centi_celsius = 2500;
+    for (int i = 0; i < io::SLOTS; ++i) {
+        int16_t c = 0;
+        uint16_t p = 0;
+        if (i != self && io::climate(i, c, p) && p <= 10000) {
+            centi_percent = p, centi_celsius = c;
+            return;
+        }
+    }
+}
+
+void poll_sgp41(int slot, const io::Slot&, int64_t now) {
+    if (sgp[slot] == nullptr) return;
+    Sgp& g = *sgp[slot];
+    if (g.device == nullptr || now < g.next) return;
+    const bool conditioning = now < g.conditioning_until;
+    if (!g.asked) {
+        long rh, t;
+        compensation(slot, rh, t);
+        uint8_t command[8];
+        air_parse::sgp41_command(conditioning ? 0x2612 : 0x2619, rh, t, command);
+        g.asked = i2c_master_transmit(g.device, command, sizeof(command), 50) == ESP_OK;
+        g.next = now + 50 * MS;
+        if (!g.asked) g.next = now + SECOND;
+        return;
+    }
+    g.asked = false;
+    g.next += SECOND - 50 * MS;
+    uint8_t data[6] = {};
+    uint16_t words[2] = {};
+    const int count = conditioning ? 1 : 2;
+    if (i2c_master_receive(g.device, data, 3 * count, 50) != ESP_OK || !air_parse::sensirion_words(data, count, words)) {
+        if (++g.failures == 5) {
+            io::report_measurement(slot, 0, -1);
+            io::report_measurement(slot, 1, -1);
+        }
+        return;
+    }
+    g.failures = 0;
+    if (conditioning) return;
+    GasIndexAlgorithm_process(&g.voc, words[0], &g.voc_index);
+    GasIndexAlgorithm_process(&g.nox, words[1], &g.nox_index);
+    if (now >= g.report) {
+        g.report = now + 10 * SECOND;
+        io::report_measurement(slot, 0, g.voc_index);
+        io::report_measurement(slot, 1, g.nox_index);
+    }
+}
+
 }  // namespace
 
 void register_types() {
@@ -203,6 +294,13 @@ void register_types() {
     d.pins = 1;
     d.type = "hw_watchdog", d.title = "External watchdog (pulse)", d.matter = Matter::hidden;
     d.setup = setup_watchdog, d.poll = poll_watchdog;
+    io::register_driver(d);
+
+    d = {};
+    d.pins = 2;
+    d.i2c = true;
+    d.type = "sgp41", d.title = "VOC and NOx sensor (SGP41)", d.matter = Matter::voc;
+    d.setup = setup_sgp41, d.poll = poll_sgp41;
     io::register_driver(d);
 }
 

@@ -228,6 +228,12 @@ const char* type_name(Type type) {
     return d != nullptr ? d->type : "unknown";
 }
 
+// SDA and SCL of an I2C bus, which several connections may share
+bool is_i2c(Type type) {
+    if (const Driver* d = driver_of(type)) return d->i2c;
+    return type == Type::sht4x;
+}
+
 int pin_count(Type type) {
     if (const Driver* d = driver_of(type)) return d->pins;
     if (type == Type::none || type == Type::ble_sensor || type == Type::ble_presence) return 0;
@@ -564,6 +570,9 @@ std::string slot_json(const Slot& s, int i, bool with_state) {
             std::lock_guard<std::mutex> guard(lock);
             if (d->matter == Matter::air_quality && l.measurement[0] >= 0) {
                 out += ",\"co2_ppm\":" + std::to_string(l.measurement[0]);
+            } else if (d->matter == Matter::voc) {
+                if (l.measurement[0] >= 0) out += ",\"voc\":" + std::to_string(l.measurement[0]);
+                if (l.measurement[1] >= 0) out += ",\"nox\":" + std::to_string(l.measurement[1]);
             } else if (d->matter == Matter::particulate) {
                 if (l.measurement[0] >= 0) out += ",\"pm25\":" + std::to_string(l.measurement[0]);
                 if (l.measurement[1] >= 0) out += ",\"pm10\":" + std::to_string(l.measurement[1]);
@@ -614,6 +623,7 @@ bool pin_taken(int pin, int except, Type type) {
         const int pins = pin_count(d.type);
         if (i == except || pins == 0) continue;
         if (is_ir(type) && d.type == type && d.pin == pin) continue;
+        if (is_i2c(type) && is_i2c(d.type)) continue;  // one bus, several devices on it
         if (d.pin == pin || (pins == 2 && d.pin2 == pin)) return true;
     }
     return false;
@@ -1376,12 +1386,12 @@ std::string state_json() {
         const Driver& d = drivers[i];
         static const char* MATTER[] = {"on_off", "dimmable", "button", "contact", "occupancy", "climate", "color",
                                        "air_quality", "electrical", "leak", "rain", "freeze", "light", "weather",
-                                       "soil", "cover", "fan", "valve", "thermostat", "particulate", "hidden"};
+                                       "soil", "cover", "fan", "valve", "thermostat", "particulate", "hidden", "voc"};
         out += (i ? ",{" : "{") + std::string("\"type\":") + json_text(d.type) + ",\"title\":" + json_text(d.title) +
                ",\"matter\":\"" + MATTER[static_cast<int>(d.matter)] + "\",\"pins\":" + std::to_string(d.pins) +
                ",\"number\":" + (d.number_label ? json_text(d.number_label) : std::string("null")) +
                (d.number2_label ? ",\"number2\":" + json_text(d.number2_label) : std::string()) +
-               (d.analog ? ",\"analog\":true" : "") + "}";
+               (d.analog ? ",\"analog\":true" : "") + (d.i2c ? ",\"i2c\":true" : "") + "}";
     }
     out += "],\"groups\":[";
     for (int g = 0; g < GROUPS; ++g) out += (g ? "," : "") + json_text(group_names[g]);

@@ -28,6 +28,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "io.h"
+#include "measurements.h"
 #include "sdkconfig.h"
 #include "soc/soc_caps.h"
 
@@ -149,15 +150,8 @@ void poll_input(int slot, const io::Slot& s, int64_t) {
 
 // A bus on the two pins with the sensor at the first address that answers
 i2c_master_dev_handle_t find_device(const io::Slot& s, const uint8_t* addresses, int count) {
-    i2c_master_bus_config_t config = {};
-    config.i2c_port = -1;
-    config.sda_io_num = static_cast<gpio_num_t>(s.pin);
-    config.scl_io_num = static_cast<gpio_num_t>(s.pin2);
-    config.clk_source = I2C_CLK_SRC_DEFAULT;
-    config.glitch_ignore_cnt = 7;
-    config.flags.enable_internal_pullup = true;
-    i2c_master_bus_handle_t bus = nullptr;
-    if (i2c_new_master_bus(&config, &bus) != ESP_OK) return nullptr;
+    i2c_master_bus_handle_t bus = measurements::i2c_bus(s.pin, s.pin2);
+    if (bus == nullptr) return nullptr;
     for (int i = 0; i < count; ++i) {
         if (i2c_master_probe(bus, addresses[i], 50) != ESP_OK) continue;
         i2c_device_config_t device = {};
@@ -171,7 +165,6 @@ i2c_master_dev_handle_t find_device(const io::Slot& s, const uint8_t* addresses,
         }
     }
     ESP_LOGE(TAG, "No sensor answers on SDA %d / SCL %d", s.pin, s.pin2);
-    i2c_del_master_bus(bus);
     return nullptr;
 }
 
@@ -366,6 +359,7 @@ void register_types() {
 
     d = {};
     d.pins = 2;
+    d.i2c = true;
     d.type = "bh1750", d.title = "Light sensor (BH1750)", d.matter = Matter::light;
     d.setup = setup_bh1750, d.poll = poll_bh1750;
     io::register_driver(d);

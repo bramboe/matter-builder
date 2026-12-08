@@ -367,6 +367,7 @@ namespace eem = ElectricalEnergyMeasurement;
 namespace co2 = CarbonDioxideConcentrationMeasurement;
 namespace pm25 = Pm25ConcentrationMeasurement;
 namespace pm10 = Pm10ConcentrationMeasurement;
+namespace tvoc = TotalVolatileOrganicCompoundsConcentrationMeasurement;
 using chip::app::DataModel::Nullable;
 
 constexpr int64_t MAX_POWER_MW = 360000000000LL;
@@ -456,6 +457,17 @@ void update_measurement(int slot, unsigned channel) {
                           channel == 0 ? pm25::Attributes::MeasuredValue::Id : pm10::Attributes::MeasuredValue::Id,
                           &attribute);
         if (channel == 0) set_air_quality(ep, air_parse::pm25_level(value));
+    } else if (io::matter_of(slot) == static_cast<int>(io::Matter::voc)) {
+        // The VOC index as the TVOC value (Matter has no unit for an index);
+        // the air quality from the worse of the VOC and NOx index
+        if (channel == 0) {
+            nullable<float> index;
+            if (value > 0) index = static_cast<float>(value);
+            auto attribute = esp_matter_nullable_float(index);
+            attribute::update(ep, tvoc::Id, tvoc::Attributes::MeasuredValue::Id, &attribute);
+        }
+        set_air_quality(ep, std::max(air_parse::voc_level(io::measurement(slot, 0)),
+                                     air_parse::nox_level(io::measurement(slot, 1))));
     } else if (io::matter_of(slot) == static_cast<int>(io::Matter::light) && channel == 0) {
         // MeasuredValue is 10 000 × log10(lux) + 1 (0: too dark to measure)
         chip::app::DataModel::Nullable<uint16_t> measured;
@@ -1006,6 +1018,19 @@ void add_particulate_sensor(endpoint_t* ep) {
     }
 }
 
+// VOC and NOx: an Air Quality Sensor with the TVOC cluster (the VOC index)
+void add_voc_sensor(endpoint_t* ep) {
+    add_air_quality_sensor(ep);
+    namespace c = cluster::total_volatile_organic_compounds_concentration_measurement;
+    c::config_t config;
+    config.measurement_medium = static_cast<uint8_t>(tvoc::MeasurementMediumEnum::kAir);
+    config.feature_flags = c::feature::numeric_measurement::get_id();
+    config.features.numeric_measurement.min_measured_value = 1.0f;
+    config.features.numeric_measurement.max_measured_value = 500.0f;
+    config.features.numeric_measurement.measurement_unit = static_cast<uint8_t>(tvoc::MeasurementUnitEnum::kPpb);
+    c::create(ep, &config, CLUSTER_FLAG_SERVER);
+}
+
 // An Extended Color Light: on/off, level, colour temperature (2000-6500 K),
 // xy and hue/saturation, so every controller finds the colour model it uses
 void add_color_light(endpoint_t* ep) {
@@ -1059,6 +1084,9 @@ void add_device_type(endpoint_t* ep, int i) {
             break;
         case static_cast<int>(io::Matter::particulate):
             add_particulate_sensor(ep);
+            break;
+        case static_cast<int>(io::Matter::voc):
+            add_voc_sensor(ep);
             break;
         case static_cast<int>(io::Matter::electrical):
             add_energy_meter(ep, i);
@@ -1253,7 +1281,8 @@ void after_start() {
             if (kind == static_cast<int>(io::Matter::air_quality)) {
                 update_measurement(i, 0);
                 update_climate(i);
-            } else if (kind == static_cast<int>(io::Matter::particulate)) {
+            } else if (kind == static_cast<int>(io::Matter::particulate) ||
+                       kind == static_cast<int>(io::Matter::voc)) {
                 update_measurement(i, 0);
                 update_measurement(i, 1);
             } else if (kind == static_cast<int>(io::Matter::electrical)) {

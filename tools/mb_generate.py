@@ -82,7 +82,7 @@ LED_STRIPS = {
 }
 MEASUREMENT_DRIVERS = {
     "scd4x": {"type": "scd4x", "title": "SCD4x CO2 sensor", "matter": "air_quality", "pins": 2, "number": None,
-              "description": "I2C CO2, temperature and humidity. Pin is SDA and pin2 is SCL."},
+              "i2c": True, "description": "I2C CO2, temperature and humidity. Pin is SDA and pin2 is SCL."},
     "pulse_meter": {"type": "pulse_meter", "title": "Energy pulse meter", "matter": "electrical", "pins": 1,
                     "number": "Pulses per kWh", "description": "Optical or isolated S0 pulse input. Default: 1000 pulses/kWh."},
 }
@@ -95,9 +95,9 @@ EXTRA_DRIVERS = {
                     "description": "A rain module's digital output (low when wet). Shown as a rain sensor."},
     "freeze_alarm": {"type": "freeze_alarm", "title": "Freeze alarm", "matter": "freeze", "pins": 1, "number": None,
                      "description": "A frost thermostat or switch that closes to ground when cold. Shown as a water freeze detector."},
-    "bh1750": {"type": "bh1750", "title": "Light sensor (BH1750)", "matter": "light", "pins": 2, "number": None,
+    "bh1750": {"type": "bh1750", "title": "Light sensor (BH1750)", "matter": "light", "pins": 2, "number": None, "i2c": True,
                "description": "I2C light sensor in lux. Pin is SDA and pin2 is SCL."},
-    "bme280": {"type": "bme280", "title": "Weather sensor (BME280)", "matter": "weather", "pins": 2, "number": None,
+    "bme280": {"type": "bme280", "title": "Weather sensor (BME280)", "matter": "weather", "pins": 2, "number": None, "i2c": True,
                "description": "I2C temperature, humidity and air pressure (a BMP280 without humidity). Pin is SDA and pin2 is SCL."},
     "soil_moisture": {"type": "soil_moisture", "title": "Soil moisture sensor", "matter": "soil", "pins": 1,
                       "number": "Reading when dry", "number2": "Reading in water", "analog": True,
@@ -127,6 +127,11 @@ AIR_DRIVERS = {
                 "number": None, "description": "UART PM2.5 and PM10 in µg/m³ (also PMS7003). Pin is the ESP32's TX, pin2 its RX."},
     "hw_watchdog": {"type": "hw_watchdog", "title": "External watchdog (pulse)", "matter": "hidden", "pins": 1,
                      "number": None, "description": "A short pulse every minute for a board's hardware watchdog (AirGradient ONE: GPIO 2)."},
+    "sgp41": {"type": "sgp41", "title": "VOC and NOx sensor (SGP41)", "matter": "voc", "pins": 2, "number": None, "i2c": True,
+              "description": "I2C VOC and NOx index (1-500, after a minute of learning). Pin is SDA and pin2 is SCL; may share them."},
+    "oled": {"type": "oled", "title": "Display (OLED, SH1106 or SSD1306)", "matter": "hidden", "pins": 2, "i2c": True,
+             "number": "Controller (0 SH1106, 1 SSD1306)", "number2": "Upside down (1)",
+             "description": "A 128x64 I2C display showing CO2, PM2.5, temperature, humidity, VOC and NOx. Pin is SDA, pin2 SCL."},
 }
 BUILTIN_DRIVERS.update(EXTRA_DRIVERS)
 BUILTIN_DRIVERS.update(AIR_DRIVERS)
@@ -784,7 +789,7 @@ def check(spec):
         raise SpecError("connections: only for app generic")
     if not isinstance(connections, list):
         raise SpecError("connections: a list")
-    slots, pins, clean = set(), set(), []
+    slots, pins, i2c_pins, clean = set(), set(), set(), []
     for c in connections:
         if not isinstance(c, dict):
             raise SpecError("connections: each one is a mapping")
@@ -830,12 +835,16 @@ def check(spec):
                 raise SpecError(f"connection {slot}: code like nec:00FF:A25D")
             _, address, command = code.split(":")
             code = f"nec:{int(address, 16):04X}:{int(command, 16):04X}"
+        i2c = kind == "sht4x" or bool(driver and driver.get("i2c"))
         for pin in used:
-            # IR codes of the same kind share their LED or receiver
-            shared = kind in IR_TYPES and any(x["type"] == kind and x["pin"] == pin for x in clean)
+            # IR codes of the same kind share their LED or receiver; I2C devices their bus
+            shared = (kind in IR_TYPES and any(x["type"] == kind and x["pin"] == pin for x in clean)) or \
+                (i2c and pin in i2c_pins)
             if pin not in {"esp32": SAFE_PINS_ESP32, "esp32-c3": SAFE_PINS_ESP32C3}.get(board, SAFE_PINS) or (pin in pins and not shared):
                 raise SpecError(f"connection {slot}: pin {pin} is not usable or already in use")
             pins.add(pin)
+            if i2c:
+                i2c_pins.add(pin)
         if driver is not None and driver.get("analog") and used and used[0] not in ADC1_PINS.get(board.replace("-", ""), set()):
             raise SpecError(f"connection {slot}: pin {used[0]} is not an analog (ADC1) pin on {board}")
         if kind in IR_TYPES and len({x["pin"] for x in clean if x["type"] == kind} | {c.get("pin")}) > 2:
@@ -920,7 +929,7 @@ def check(spec):
             "requires": requires, "network": BOARD_CAPS[board]["network"][0],
             "components": [{"source": d["source"], "type": d["type"], "path": d["path"]} for d in components],
             # The firmware's own types a config uses (LED strips), so editors know them as they know a component's
-            "drivers": [{k: d[k] for k in ("type", "title", "description", "matter", "pins", "number", "number2", "analog") if k in d}
+            "drivers": [{k: d[k] for k in ("type", "title", "description", "matter", "pins", "number", "number2", "analog", "i2c") if k in d}
                         for d in components + [BUILTIN_DRIVERS[t] for t in sorted({c["type"] for c in clean} &
                                                                                 (LED_STRIPS.keys() | MEASUREMENT_DRIVERS.keys() | EXTRA_DRIVERS.keys() |
                                                                                  AIR_DRIVERS.keys()))]]}

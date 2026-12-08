@@ -11,7 +11,8 @@ else()
     set(bluetooth "ble_none.cpp")
 endif()
 idf_component_register(
-    SRCS "app_main.cpp" "io.cpp" "matter_device.cpp" "ir.cpp" "components_registry.cpp" "rules.cpp" "led_strip.cpp" "measurements.cpp" "extra_types.cpp" "air_sensors.cpp" ${bluetooth}
+    SRCS "app_main.cpp" "io.cpp" "matter_device.cpp" "ir.cpp" "components_registry.cpp" "rules.cpp" "led_strip.cpp" "measurements.cpp" "extra_types.cpp" "air_sensors.cpp" "display.cpp"
+         "third_party/sensirion_gas_index/sensirion_gas_index_algorithm.c" ${bluetooth}
     INCLUDE_DIRS "."
     REQUIRES ${requires}
 )

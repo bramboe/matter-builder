@@ -294,8 +294,17 @@ connections:
   frees GPIO 20 and 21; GPIO 2 can be used as an output. A CO2 or
   particulate sensor also reports an air quality level (good to extremely
   poor): CO2 up to 800/1000/1500/2000/5000 ppm, PM2.5 up to 10/20/25/50/75 µg/m³. Recipe:
-  `examples/airgradient-one-v9.yaml` (AirGradient ONE, PCB version 9; the
-  SGP41 and the display are not supported yet).
+  `examples/airgradient-one-v9.yaml` (AirGradient ONE, PCB version 9).
+
+- **VOC, NOx and a display over I2C** (generic 0.1.40 and newer): `sgp41`
+  reports Sensirion's VOC index (1 to 500, 100 is the usual air) as a TVOC
+  sensor and folds the NOx index into its air quality level (VOC up to
+  100/150/200/300/400, NOx up to 20/50/100/200/300). It learns for the first
+  minutes after a start and uses a temperature and humidity from another
+  connection when there is one. `oled` shows CO2, PM2.5, temperature,
+  humidity, VOC and NOx on a 128x64 SH1106 (number 0) or SSD1306 (number 1)
+  screen; number2 = 1 turns it upside down. I2C connections can share their
+  SDA and SCL pins.
 
 - **IR** (NEC codes, written `nec:<address>:<command>`): an IR
   LED through a transistor sends a code (a switch that turns itself off), an

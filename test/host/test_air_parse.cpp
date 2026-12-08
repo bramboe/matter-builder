@@ -70,6 +70,25 @@ int main() {
     assert(air_parse::pm25_level(25) == 3 && air_parse::pm25_level(40) == 4 && air_parse::pm25_level(70) == 5);
     assert(air_parse::pm25_level(200) == 6);
 
+    // Sensirion: the datasheet's example, CRC of 0xBEEF is 0x92
+    assert(air_parse::sensirion_crc(0xBE, 0xEF) == 0x92);
+    // SGP41 defaults: 50 %RH is 0x8000 (CRC 0xA2), 25 °C is 0x6666 (CRC 0x93)
+    uint8_t cmd[8];
+    air_parse::sgp41_command(0x2619, 5000, 2500, cmd);
+    assert(cmd[0] == 0x26 && cmd[1] == 0x19);
+    assert(((cmd[2] << 8) | cmd[3]) == 0x7FFF || ((cmd[2] << 8) | cmd[3]) == 0x8000);
+    assert(cmd[4] == air_parse::sensirion_crc(cmd[2], cmd[3]));
+    assert(((cmd[5] << 8) | cmd[6]) == 0x6666 && cmd[7] == 0x93);
+    uint8_t words[6] = {0xBE, 0xEF, 0x92, 0x12, 0x34, 0};
+    words[5] = air_parse::sensirion_crc(0x12, 0x34);
+    uint16_t out[2];
+    assert(air_parse::sensirion_words(words, 2, out) && out[0] == 0xBEEF && out[1] == 0x1234);
+    words[2] ^= 1;
+    assert(!air_parse::sensirion_words(words, 2, out));
+    // VOC and NOx levels
+    assert(air_parse::voc_level(0) == 0 && air_parse::voc_level(100) == 1 && air_parse::voc_level(180) == 3);
+    assert(air_parse::voc_level(500) == 6 && air_parse::nox_level(1) == 1 && air_parse::nox_level(60) == 3);
+
     std::puts("air parse: ok");
     return 0;
 }

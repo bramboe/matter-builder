@@ -36,10 +36,11 @@ constexpr uint8_t IR_NEC = 1;
 // valve (output). thermostat: a heater output switched by the device itself
 // from another connection's temperature (output). particulate: PM2.5 and
 // PM10 in µg/m³ (report_measurement, channel 0 and 1). hidden: no endpoint
-// in Matter at all (a driver that only does something on the board).
+// in Matter at all (a driver that only does something on the board). voc:
+// a VOC index (channel 0) and a NOx index (channel 1), 1-500, 0 while learning.
 enum class Matter : uint8_t { on_off, dimmable, button, contact, occupancy, climate, color, air_quality, electrical,
                               leak, rain, freeze, light, weather, soil, cover, fan, valve, thermostat,
-                              particulate, hidden };
+                              particulate, hidden, voc };
 
 // The colour a controller set, as Matter keeps it: the mode says which of the
 // values counts (the others are what they were before)
@@ -66,6 +67,7 @@ struct Driver {
     void (*move)(int slot, const Slot& s, int direction);  // cover: -1 opens (up), 1 closes (down), 0 stops
     const char* number2_label;  // a second setting (0-65535) in data[2..3], or nullptr
     bool analog;                // the pin is read as an analog input (ADC1 pins only)
+    bool i2c;                   // pins are SDA and SCL: may share them with other I2C connections
 };
 
 void register_driver(const Driver& driver);

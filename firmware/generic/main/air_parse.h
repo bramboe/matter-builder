@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 
 namespace air_parse {
 
@@ -78,6 +79,61 @@ inline uint8_t pm25_level(long ugm3) {
         if (ugm3 <= upper[i]) return static_cast<uint8_t>(i + 1);
     }
     return 6;
+}
+
+// From a VOC index (Sensirion's, 1-500: 100 is the average of the last
+// days, higher is worse); 0 while the algorithm is still learning
+inline uint8_t voc_level(long index) {
+    if (index <= 0) return 0;
+    static const long upper[] = {100, 150, 200, 300, 400};
+    for (int i = 0; i < 5; ++i) {
+        if (index <= upper[i]) return static_cast<uint8_t>(i + 1);
+    }
+    return 6;
+}
+
+// From a NOx index (1-500: 1 is clean air, events push it up); 0 while learning
+inline uint8_t nox_level(long index) {
+    if (index <= 0) return 0;
+    static const long upper[] = {20, 50, 100, 200, 300};
+    for (int i = 0; i < 5; ++i) {
+        if (index <= upper[i]) return static_cast<uint8_t>(i + 1);
+    }
+    return 6;
+}
+
+// Sensirion's CRC-8 over one 16-bit word (polynomial 0x31, start 0xFF)
+inline uint8_t sensirion_crc(uint8_t hi, uint8_t lo) {
+    uint8_t crc = 0xFF;
+    for (uint8_t byte : {hi, lo}) {
+        crc ^= byte;
+        for (int bit = 0; bit < 8; ++bit) crc = (crc & 0x80) ? static_cast<uint8_t>((crc << 1) ^ 0x31) : static_cast<uint8_t>(crc << 1);
+    }
+    return crc;
+}
+
+// An SGP41 command with its two compensation words (relative humidity and
+// temperature in the sensor's ticks), each followed by its CRC: 8 bytes
+inline void sgp41_command(uint16_t command, long centi_percent, long centi_celsius, uint8_t* out) {
+    if (centi_percent < 0) centi_percent = 0;
+    if (centi_percent > 10000) centi_percent = 10000;
+    if (centi_celsius < -4500) centi_celsius = -4500;
+    if (centi_celsius > 13000) centi_celsius = 13000;
+    const uint16_t rh = static_cast<uint16_t>(centi_percent * 65535 / 10000);
+    const uint16_t t = static_cast<uint16_t>((centi_celsius + 4500) * 65535 / 17500);
+    out[0] = command >> 8, out[1] = command & 0xFF;
+    out[2] = rh >> 8, out[3] = rh & 0xFF, out[4] = sensirion_crc(out[2], out[3]);
+    out[5] = t >> 8, out[6] = t & 0xFF, out[7] = sensirion_crc(out[5], out[6]);
+}
+
+// Words read from a Sensirion sensor (each 2 bytes and a CRC): false on a bad CRC
+inline bool sensirion_words(const uint8_t* data, int words, uint16_t* out) {
+    for (int i = 0; i < words; ++i) {
+        const uint8_t* w = data + 3 * i;
+        if (sensirion_crc(w[0], w[1]) != w[2]) return false;
+        out[i] = static_cast<uint16_t>((w[0] << 8) | w[1]);
+    }
+    return true;
 }
 
 }  // namespace air_parse

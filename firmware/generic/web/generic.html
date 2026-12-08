@@ -910,6 +910,7 @@ function liveText(d, r) {
       r.pressure === undefined ? '' : `${r.pressure.toFixed(1)} hPa`].filter(Boolean).join(' · ');
     case 'soil': return waiting(r.soil) ?? `${r.soil} %`;
     case 'particulate': return waiting(r.pm25) ?? `PM2.5 ${r.pm25} µg/m³${r.pm10 === undefined ? '' : ` · PM10 ${r.pm10} µg/m³`}`;
+    case 'voc': return waiting(r.voc) ?? (r.voc === 0 ? 'Learning…' : `VOC ${r.voc}${r.nox === undefined ? '' : ` · NOx ${r.nox}`}`);
     case 'hidden': return '';
     case 'cover': return waiting(r.open) ?? `${r.open} % open${r.moving < 0 ? ' · opening' : r.moving > 0 ? ' · closing' : ''}`;
     case 'valve': return r.on ? 'Open' : 'Closed';
@@ -942,7 +943,7 @@ function roleOf(d) {
   const drv = driverOf(d.type);
   if (d.type === 'button' || d.type === 'ir_receive' || (drv && drv.matter === 'button')) return 'button';
   if (['contact', 'motion', 'ble_presence'].includes(d.type) || (drv && ['contact', 'occupancy', 'leak', 'rain', 'freeze'].includes(drv.matter))) return 'input';
-  if (d.type === 'sht4x' || d.type === 'ble_sensor' || (drv && ['climate', 'air_quality', 'weather', 'particulate'].includes(drv.matter))) return 'climate';
+  if (d.type === 'sht4x' || d.type === 'ble_sensor' || (drv && ['climate', 'air_quality', 'weather', 'particulate', 'voc'].includes(drv.matter))) return 'climate';
   return '';
 }
 const slotsFor = role => (state ? state.io.draft : []).filter(d => d.type !== 'none' && (!role || roleOf(d) === role));
@@ -1149,7 +1150,7 @@ document.addEventListener('click', closePops);
 function ioCard(d) {
   const r = state.io.slots[d.index];
   const running = r && r.type === d.type && (isBle(d.type) || r.pin === d.pin);
-  const pins = isBle(d.type) ? d.mac : ['sht4x', 'scd4x', 'bh1750', 'bme280'].includes(d.type) ? `SDA ${d.pin} · SCL ${d.pin2}`
+  const pins = isBle(d.type) ? d.mac : ['sht4x', 'scd4x', 'bh1750', 'bme280'].includes(d.type) || driverOf(d.type)?.i2c ? `SDA ${d.pin} · SCL ${d.pin2}`
     : d.type === 'cover' ? `↑ ${d.pin} · ↓ ${d.pin2}`
     : driverOf(d.type) && driverOf(d.type).pins === 0 ? (d.number ? `#${d.number}` : '') : `${t('pin')} ${d.pin}`;
   const output = isOutput(d.type) && !isMomentary(d.type);
@@ -1219,7 +1220,7 @@ function updateIoForm() {
   $('#ioNumber2Field').hidden = !(d && d.number2);
   if (d && d.number2) $('#ioNumber2Label').textContent = d.number2;
   if (d && !d.number && !d.number2 && d.description) $('#ioTypeHelp').textContent = d.description;
-  $('#ioPinLabel').textContent = ['sht4x', 'scd4x', 'bh1750', 'bme280'].includes(type) ? t('pinSda')
+  $('#ioPinLabel').textContent = ['sht4x', 'scd4x', 'bh1750', 'bme280'].includes(type) || (d && d.i2c) ? t('pinSda')
     : ['senseair_s8', 'pms5003'].includes(type) ? 'TX (to sensor RX)'
     : type === 'cover' ? 'Up (opens)' : d && d.analog ? 'Analog pin (ADC1)' : t('pin');
   $('#ioPin2Label').textContent = type === 'cover' ? 'Down (closes)'

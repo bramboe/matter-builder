@@ -468,7 +468,18 @@ details.boards{margin:8px 0 12px}details.boards summary{cursor:pointer}
 .ed-item-head b{font-weight:500}
 .ed-item-head details.more summary{width:32px;height:32px}
 .ed-item-body{padding:12px;border-top:1px solid var(--line)}
-.ed-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+.ed-fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;align-items:start}
+.ed-fields .span2{grid-column:span 2}
+.ed-fields .wide{grid-column:1/-1}
+.ed-group{display:block;margin:0}
+.ed-group+.ed-group{margin-top:18px}
+.ed-group>h4{margin:0 0 6px;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mute)}
+.ed-group>.sub{margin:-2px 0 8px}
+.ed-group>.switch{margin-top:10px}
+.ed-group .toggles+.switch{margin-top:12px}
+.toggles{display:flex;flex-wrap:wrap;gap:6px}
+.toggles button{border:1px solid var(--line,#c8cdd2);background:none;color:var(--fg);border-radius:16px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer}
+.toggles button.on{background:var(--accent,#2d6a80);border-color:transparent;color:#fff}
 .pin-field{min-width:0}
 .pin-field .field:has([aria-invalid="true"]){border-color:var(--bad)}
 .pin-error{display:block;color:var(--bad);font-size:13px;margin:5px 0 0}
@@ -566,6 +577,7 @@ dialog.side{max-width:100vw}
   .ed-item-head .info+*{margin-left:auto}
   .ed-item-head details.more summary{width:40px;height:40px}
   .ed-fields{grid-template-columns:1fr 1fr}
+  .ed-fields .span2{grid-column:1/-1}
   .ble-cmd,.ble-timing{grid-template-columns:1fr}
   .ed-section{flex-wrap:wrap}
   .banner{padding:10px 12px}
@@ -1104,7 +1116,7 @@ const TEXT = {
   powerOn: 'At power-on', power_off: 'Off', power_on: 'On', power_last: 'As it was', power_toggle: 'The other way round',
   offAfter: 'Off by itself after (s)', controls: 'Switches', controlsNone: 'Nothing',
   optionsHelp: 'These work on the device itself, also when Home Assistant is off.',
-  cardPower: m => `at power-on ${m}`, cardOffAfter: n => `off after ${n} s`, cardControls: n => `switches ${n}`,
+  cardPower: m => `starts ${m}`, cardOffAfter: n => `off after ${n} s`, cardControls: n => `switches ${n}`,
   yamlHelp: 'The whole configuration. Pins: 0–7, 10, 11, 18–23. Wi-Fi, Thread and passwords are never in here.',
   oneConnection: 'one connection here',
   liveOn: 'on', liveOff: 'off', liveTurnOn: 'Turn on', liveTurnOff: 'Turn off', liveClosed: 'closed', liveOpen: 'open',
@@ -2361,13 +2373,70 @@ class ConfigEditor {
     this.changed();
   }
   setQuiet(slot, key, value) { this.row(slot)[key] = value; this.changed(false); }
-  // The display's setting 2 as checkboxes: bit 0 upside down, 1-9 and 11 what it shows, 10 °F
-  showsField(r) {
-    const n = r.number2 || 0;
-    return `<div class="field"><span>Shows (none ticked: CO2, PM2.5, climate, VOC, NOx)</span>
-      <div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px">${DISPLAY_SHOWS.map((label, bit) =>
-        `<label style="display:flex;align-items:center;gap:6px"><input type="checkbox" ${n & (1 << bit) ? 'checked' : ''}
-          onchange="${this.ref}.setQuiet(${r.slot}, 'number2', (${this.ref}.row(${r.slot}).number2 || 0) ^ ${1 << bit})"><span>${label}</span></label>`).join('')}</div></div>`;
+  // The fields of an open connection, in sections: what it is, how it is wired,
+  // its own settings and what it does by itself
+  cardFields(r) {
+    const ref = this.ref, d = this.driver(r.type);
+    const behaviour = optOutput(r.type, d) || optControl(r.type, d);
+    const settings = [d && d.number ? this.numberField(r, 'number') : '', r.type === 'oled' ? '' : d && d.number2 ? this.numberField(r, 'number2') : '']
+      .filter(Boolean).join('');
+    const wiring = isBle(r.type)
+      ? `<label class="field"><span>${t('mac')}</span><input required data-check="mac:${r.slot}" value="${esc(r.mac)}" placeholder="${t('macHint')}" maxlength="17" spellcheck="false" oninput="${ref}.setQuiet(${r.slot}, 'mac', this.value)"></label>`
+      : this.pinKeys(r).map(key => this.pinField(r, key)).join('');
+    const inverted = !this.isI2c(r.type) && !['senseair_s8', 'pms5003', 'hw_watchdog'].includes(r.type) && !isIr(r.type) && this.pinCount(r.type) > 0;
+    const help = this.help(r.type);
+    return `<div class="ed-group"><div class="ed-fields">
+        <label class="field"><span>${t('name')}</span><input maxlength="23" value="${esc(r.name)}" placeholder="${esc(this.title(r.type))}" oninput="${ref}.setQuiet(${r.slot}, 'name', this.value)"></label>
+        <label class="field span2"><span>${t('type')}</span><select onchange="${ref}.set(${r.slot}, 'type', this.value)">
+          ${[...new Set([...this.types(), r.type])].map(x => `<option value="${esc(x)}" ${x === r.type ? 'selected' : ''}>${esc(this.title(x))}</option>`).join('')}</select></label>
+      </div>${help ? `<div class="sub" style="margin-top:6px">${esc(help)}</div>` : ''}</div>
+      ${wiring || isIr(r.type) ? `<div class="ed-group"><h4>Wiring</h4><div class="ed-fields">${wiring}
+        ${isIr(r.type) ? `<label class="field span2"><span>${t('irCode')}</span><input required data-check="code:${r.slot}" value="${esc(r.code)}" placeholder="${t('irCodeHint')}" maxlength="13" spellcheck="false" oninput="${ref}.setQuiet(${r.slot}, 'code', this.value)"></label>` : ''}</div>
+        ${isIr(r.type) && this.irLast !== undefined ? (this.irLast ? `<div class="actions" style="margin-top:6px"><button class="text" onclick="${ref}.set(${r.slot}, 'code', '${esc(this.irLast)}')">${esc(t('useLastCode', this.irLast))}</button></div>`
+          : `<div class="sub" style="margin-top:6px">${t('noLastCode')}</div>`) : ''}
+        ${inverted ? `<label class="switch"><input type="checkbox" ${r.inverted ? 'checked' : ''} onchange="${ref}.set(${r.slot}, 'inverted', this.checked)"><span class="sub">${t('invertedHelp')}</span></label>` : ''}</div>` : ''}
+      ${settings ? `<div class="ed-group"><h4>Settings</h4><div class="ed-fields">${settings}</div></div>` : ''}
+      ${r.type === 'oled' ? this.displayFields(r) : ''}
+      ${behaviour ? `<div class="ed-group"><h4>On its own</h4><div class="sub">${t('optionsHelp')}</div><div class="ed-fields">
+        ${optOutput(r.type, d) ? `<label class="field"><span>${t('powerOn')}</span><select onchange="${ref}.set(${r.slot}, 'power', this.value)">
+          ${['off', 'on', 'last', 'toggle'].map(m => `<option value="${m}" ${m === (r.power || 'off') ? 'selected' : ''}>${t('power_' + m)}</option>`).join('')}</select></label>
+        <label class="field"><span>${t('offAfter')}</span><input type="number" min="0" max="65535" placeholder="never" value="${r.off_after || ''}" oninput="${ref}.setQuiet(${r.slot}, 'off_after', Math.max(0, Math.min(65535, Math.round(+this.value || 0))))"></label>` : ''}
+        ${optControl(r.type, d) ? `<label class="field"><span>${t('controls')}</span><select onchange="${ref}.set(${r.slot}, 'controls', this.value === '' ? null : +this.value)">
+          <option value="">${t('controlsNone')}</option>
+          ${this.rows.filter(x => x.slot !== r.slot && (optOutput(x.type, this.driver(x.type)) || x.type === 'ir_send')).map(x => `<option value="${x.slot}" ${x.slot === r.controls ? 'selected' : ''}>${esc(x.name || this.title(x.type))}</option>`).join('')}</select></label>` : ''}
+      </div></div>` : ''}`;
+  }
+  // A type's setting (number or number2) as the control it means (NUMBER_UI): a
+  // choice, another connection, a value in a unit, or a plain number
+  numberField(r, key) {
+    const ref = this.ref, d = this.driver(r.type), ui = (NUMBER_UI[r.type] || {})[key] || {};
+    const label = esc(ui.label || d[key]), value = r[key] || 0;
+    if (ui.options) return `<label class="field"><span>${label}</span><select onchange="${ref}.set(${r.slot}, '${key}', +this.value)">
+      ${ui.options.map(([v, text]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
+    if (ui.connection) {
+      const sources = this.rows.filter(x => x.slot !== r.slot && ui.connection.includes(x.type));
+      return `<label class="field"><span>${label}</span><select onchange="${ref}.set(${r.slot}, '${key}', +this.value)">
+        ${sources.length ? '' : '<option value="0">Add a temperature sensor first</option>'}
+        ${sources.map(x => `<option value="${x.slot}" ${x.slot === value ? 'selected' : ''}>${esc(x.name || this.title(x.type))}</option>`).join('')}</select></label>`;
+    }
+    const scale = ui.scale || 1;
+    return `<label class="field"><span>${label}${ui.unit ? ` (${esc(ui.unit)})` : ''}</span><input type="number" min="0" max="${65535 / scale}" step="${1 / scale}"
+      ${ui.placeholder !== undefined ? `placeholder="${esc(ui.placeholder)}"` : ''} value="${value ? value / scale : ui.placeholder !== undefined ? '' : 0}"
+      oninput="${ref}.setQuiet(${r.slot}, '${key}', Math.max(0, Math.min(65535, Math.round((+this.value || 0) * ${scale}))))"></label>`;
+  }
+  // The display: what it shows, as toggles in their order on the screen, and its
+  // options; all in setting 2 (bit 0 upside down, 10 °F, the others the lines)
+  displayFields(r) {
+    const ref = this.ref, n = r.number2 || 0;
+    const flip = bit => `${ref}.set(${r.slot}, 'number2', (${ref}.row(${r.slot}).number2 || 0) ^ ${1 << bit})`;
+    const lines = DISPLAY_LINES.filter(([bit]) => n & (1 << bit));
+    return `<div class="ed-group"><h4>What it shows</h4>
+        <div class="sub">${lines.length ? `${lines.length} line${lines.length === 1 ? '' : 's'}${lines.length > 4 ? ': turns pages every 5 s' : lines.length < 3 ? ': in a bigger font' : ''}`
+          : 'Nothing chosen: CO2, PM2.5, temperature and humidity, VOC and NOx'}</div>
+        <div class="toggles">${DISPLAY_LINES.map(([bit, label]) => `<button type="button" class="${n & (1 << bit) ? 'on' : ''}" aria-pressed="${!!(n & (1 << bit))}" onclick="${flip(bit)}">${label}</button>`).join('')}</div>
+        <label class="switch"><input type="checkbox" ${n & 1 ? 'checked' : ''} onchange="${flip(0)}"><span class="sub">Upside down</span></label>
+        <label class="switch"><input type="checkbox" ${n & (1 << 10) ? 'checked' : ''} onchange="${flip(10)}"><span class="sub">Temperature in °F</span></label>
+      </div>`;
   }
   // Groups: connections in one group are one device in Matter (Apple Home: one
   // accessory with its parts; Home Assistant: one device)
@@ -2526,27 +2595,7 @@ class ConfigEditor {
       ? `${yamlEditor(this.cardYaml[r.slot], `${ref}.cardYaml[${r.slot}] = this.value`, '130px', this.connectionYaml(r))}
          <div class="actions end"><button class="plain" onclick="delete ${ref}.cardYaml[${r.slot}]; ${ref}.render()">${t('cancel')}</button>
            <button class="pri" onclick="${ref}.doneCardYaml(${r.slot})">${t('done')}</button></div>`
-      : `<div class="ed-fields">
-          <label class="field"><span>${t('type')}</span><select onchange="${ref}.set(${r.slot}, 'type', this.value)">
-            ${[...new Set([...this.types(), r.type])].map(x => `<option value="${esc(x)}" ${x === r.type ? 'selected' : ''}>${esc(this.title(x))}</option>`).join('')}</select></label>
-          ${isBle(r.type) ? `<label class="field"><span>${t('mac')}</span><input required data-check="mac:${r.slot}" value="${esc(r.mac)}" placeholder="${t('macHint')}" maxlength="17" spellcheck="false" oninput="${ref}.setQuiet(${r.slot}, 'mac', this.value)"></label>`
-            : this.pinKeys(r).map(key => this.pinField(r, key)).join('')}
-          ${this.driver(r.type) && this.driver(r.type).number ? `<label class="field"><span>${esc(this.driver(r.type).number)}</span><input type="number" min="0" max="65535" value="${r.number || 0}" oninput="${ref}.setQuiet(${r.slot}, 'number', +this.value)"></label>` : ''}
-          ${r.type === 'oled' ? this.showsField(r) : this.driver(r.type) && this.driver(r.type).number2 ? `<label class="field"><span>${esc(this.driver(r.type).number2)}</span><input type="number" min="0" max="65535" value="${r.number2 || 0}" oninput="${ref}.setQuiet(${r.slot}, 'number2', +this.value)"></label>` : ''}
-          ${isIr(r.type) ? `<label class="field"><span>${t('irCode')}</span><input required data-check="code:${r.slot}" value="${esc(r.code)}" placeholder="${t('irCodeHint')}" maxlength="13" spellcheck="false" oninput="${ref}.setQuiet(${r.slot}, 'code', this.value)"></label>` : ''}
-          <label class="field"><span>${t('name')}</span><input maxlength="23" value="${esc(r.name)}" placeholder="${esc(this.title(r.type))}" oninput="${ref}.setQuiet(${r.slot}, 'name', this.value)"></label>
-          ${optOutput(r.type, this.driver(r.type)) ? `<label class="field"><span>${t('powerOn')}</span><select onchange="${ref}.set(${r.slot}, 'power', this.value)">
-            ${['off', 'on', 'last', 'toggle'].map(m => `<option value="${m}" ${m === (r.power || 'off') ? 'selected' : ''}>${t('power_' + m)}</option>`).join('')}</select></label>
-          <label class="field"><span>${t('offAfter')}</span><input type="number" min="0" max="65535" value="${r.off_after || 0}" oninput="${ref}.setQuiet(${r.slot}, 'off_after', Math.max(0, Math.min(65535, Math.round(+this.value || 0))))"></label>` : ''}
-          ${optControl(r.type, this.driver(r.type)) ? `<label class="field"><span>${t('controls')}</span><select onchange="${ref}.set(${r.slot}, 'controls', this.value === '' ? null : +this.value)">
-            <option value="">${t('controlsNone')}</option>
-            ${this.rows.filter(x => x.slot !== r.slot && (optOutput(x.type, this.driver(x.type)) || x.type === 'ir_send')).map(x => `<option value="${x.slot}" ${x.slot === r.controls ? 'selected' : ''}>${esc(x.name || this.title(x.type))}</option>`).join('')}</select></label>` : ''}
-        </div>
-        ${optOutput(r.type, this.driver(r.type)) || optControl(r.type, this.driver(r.type)) ? `<div class="sub" style="margin-top:6px">${t('optionsHelp')}</div>` : ''}
-        <div class="sub" style="margin-top:8px">${esc(this.help(r.type))}</div>
-        ${isIr(r.type) && this.irLast !== undefined ? (this.irLast ? `<div class="actions" style="margin-top:6px"><button class="text" onclick="${ref}.set(${r.slot}, 'code', '${esc(this.irLast)}')">${esc(t('useLastCode', this.irLast))}</button></div>`
-          : `<div class="sub" style="margin-top:6px">${t('noLastCode')}</div>`) : ''}
-        ${!this.isI2c(r.type) && !['senseair_s8', 'pms5003'].includes(r.type) && !isIr(r.type) && this.pinCount(r.type) > 0 ? `<label class="switch" style="margin-top:10px"><input type="checkbox" ${r.inverted ? 'checked' : ''} onchange="${ref}.set(${r.slot}, 'inverted', this.checked)"><span class="sub">${t('invertedHelp')}</span></label>` : ''}`;
+      : this.cardFields(r);
     const names = groupNames(this.rows);
     const moves = !this.grouping ? '' : names.filter(g => g !== r.group).map(g => `<button onclick="${ref}.moveTo(${r.slot}, '${esc(g)}')">${esc(t('moveTo', g))}</button>`).join('')
       + (names.length < GROUPS_MAX ? `<button onclick="${ref}.moveTo(${r.slot}, null)">${t('moveToNew')}</button>` : '')
@@ -2665,8 +2714,21 @@ const measurementRecipe = it => it.kind === 'recipe' &&
 // A recipe with a type of generic 0.1.38 (leak, blinds, thermostats …)
 const extraTypesRecipe = it => it.kind === 'recipe' &&
   (it.connections || []).some(connection => FIRMWARE_DRIVERS.some(d => d.type === connection.type));
-// The display's choices (setting 2), by bit; tools/mb_generate.py DISPLAY_ITEMS by name
-const DISPLAY_SHOWS = ['Upside down', 'Clock', 'Date', 'CO2', 'PM2.5', 'PM10', 'Temperature', 'Humidity', 'VOC', 'NOx', 'In °F', 'PM1.0'];
+// The display's lines (setting 2): [bit, label] in their order on the screen; bit 0 is
+// upside down and bit 10 °F (tools/mb_generate.py DISPLAY_ITEMS, firmware display.cpp)
+const DISPLAY_LINES = [[1, 'Clock'], [2, 'Date'], [3, 'CO2'], [11, 'PM1.0'], [4, 'PM2.5'], [5, 'PM10'],
+  [6, 'Temperature'], [7, 'Humidity'], [8, 'VOC'], [9, 'NOx']];
+// What a type's numeric settings mean, for a control that says so instead of a bare
+// number: options (a choice), connection (another connection of these types, by
+// slot), unit and scale (the value in a unit), placeholder (0 means this default)
+const NUMBER_UI = {
+  oled: {number: {label: 'Controller', options: [[0, 'SH1106 (AirGradient ONE)'], [1, 'SSD1306']]}},
+  thermostat: {number: {label: 'Temperature from', connection: ['sht4x', 'scd4x', 'bme280', 'ble_sensor']},
+    number2: {label: 'Margin', unit: '°C', scale: 10, placeholder: '0.5'}},
+  cover: {number: {label: 'Travel time', unit: 's', placeholder: '20'}},
+  soil_moisture: {number: {label: 'Reading when dry', placeholder: '2800'}, number2: {label: 'Reading in water', placeholder: '1200'}},
+  ble_command: {number: {label: 'Command', options: [1, 2, 3, 4, 5, 6, 7, 8].map(n => [n, `Command ${n}`])}},
+};
 // A recipe with the AirGradient types (S8, PMS5003, SGP41, display …) needs generic 0.1.42
 const airTypesRecipe = it => it.kind === 'recipe' &&
   (it.connections || []).some(connection => ['senseair_s8', 'pms5003', 'hw_watchdog', 'sgp41', 'oled'].includes(connection.type));

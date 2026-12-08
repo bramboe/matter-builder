@@ -1041,6 +1041,15 @@ void add_voc_sensor(endpoint_t* ep) {
     c::create(ep, &config, CLUSTER_FLAG_SERVER);
 }
 
+// A light's level: full brightness at first, and after a restart the level it
+// had. esp-matter's defaults (level 0, start-up level 0) bring every light
+// back on at its minimum, which on an LED strip looks off.
+template <typename Config> void full_level(Config& config) {
+    config.level_control.current_level = nullable<uint8_t>(254);
+    config.level_control.on_level = nullable<uint8_t>();
+    config.level_control_lighting.start_up_current_level = nullable<uint8_t>();
+}
+
 // An Extended Color Light: on/off, level, colour temperature (2000-6500 K),
 // xy and hue/saturation, so every controller finds the colour model it uses
 void add_color_light(endpoint_t* ep) {
@@ -1052,6 +1061,7 @@ void add_color_light(endpoint_t* ep) {
     config.color_control_color_temperature.color_temp_physical_max_mireds = 500;
     config.color_control_color_temperature.couple_color_temp_to_level_min_mireds = 153;
     config.color_control_color_temperature.start_up_color_temperature_mireds = nullptr;  // the last one
+    full_level(config);
     endpoint::extended_color_light::add(ep, &config);
     cluster::color_control::feature::hue_saturation::config_t hue_saturation;
     cluster::color_control::feature::hue_saturation::add(cluster::get(ep, ColorControl::Id), &hue_saturation);
@@ -1068,6 +1078,7 @@ void add_device_type(endpoint_t* ep, int i) {
         }
         case 1: {
             endpoint::dimmable_light::config_t config;
+            full_level(config);
             endpoint::dimmable_light::add(ep, &config);
             break;
         }
@@ -1278,6 +1289,20 @@ void after_start() {
             if ((kind == 0 || kind == 1 || kind == 6) && !io::is_momentary(i)) {
                 esp_matter_attr_val_t on = esp_matter_bool(io::output_on(i));
                 attribute::update(endpoint_of[i], OnOff::Id, OnOff::Attributes::OnOff::Id, &on);
+            }
+            // A light made by an older version kept start-up level 0 (its minimum):
+            // from now on it comes back at its last level, once at full brightness
+            if (kind == 1 || kind == 6) {
+                namespace lc = LevelControl::Attributes;
+                esp_matter_attr_val_t v = esp_matter_invalid(nullptr);
+                attribute_t* a = attribute::get(endpoint_of[i], LevelControl::Id, lc::StartUpCurrentLevel::Id);
+                if (a != nullptr && attribute::get_val(a, &v) == ESP_OK && v.val.u8 == 0) {
+                    esp_matter_attr_val_t last = esp_matter_nullable_uint8(nullable<uint8_t>());
+                    attribute::update(endpoint_of[i], LevelControl::Id, lc::StartUpCurrentLevel::Id, &last);
+                    esp_matter_attr_val_t full = esp_matter_nullable_uint8(nullable<uint8_t>(254));
+                    attribute::update(endpoint_of[i], LevelControl::Id, lc::CurrentLevel::Id, &full);
+                    if (kind == 1) io::set_output(i, io::output_on(i), 254);
+                }
             }
             // A colour light comes back in the colour and brightness Matter kept
             if (kind == 6) {

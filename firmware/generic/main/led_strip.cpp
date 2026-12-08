@@ -209,15 +209,16 @@ bool setup(int slot, const io::Slot& s, bool rgbw) {
     channel.trans_queue_depth = 1;
     channel.flags.invert_out = (s.flags & io::INVERTED) != 0;  // behind an inverting level shifter
     rmt_bytes_encoder_config_t bits = {};
-    // WS2812 timing: a 0 is 0.3 µs high and 0.9 µs low, a 1 the other way round
+    // WS2812B timing, the middle of the datasheet's windows: a 0 is 0.4 µs high and
+    // 0.85 µs low, a 1 is 0.8 µs high and 0.45 µs low
     bits.bit0.level0 = 1;
-    bits.bit0.duration0 = 3;
+    bits.bit0.duration0 = 4;
     bits.bit0.level1 = 0;
     bits.bit0.duration1 = 9;
     bits.bit1.level0 = 1;
-    bits.bit1.duration0 = 9;
+    bits.bit1.duration0 = 8;
     bits.bit1.level1 = 0;
-    bits.bit1.duration1 = 3;
+    bits.bit1.duration1 = 5;
     bits.flags.msb_first = 1;
     if (rmt_new_tx_channel(&channel, &strip.channel) != ESP_OK ||
         rmt_new_bytes_encoder(&bits, &strip.encoder) != ESP_OK || rmt_enable(strip.channel) != ESP_OK) {

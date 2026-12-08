@@ -2711,8 +2711,9 @@ def board_mac(esptool_output):
 #   mbprov/script     the recipe as console lines, run once at the first start
 #                     (generic firmware 0.1.35 and later; older firmware gets it
 #                     on linking, see "a recipe on a new board")
-# This is per board and never in a release image. Nothing goes into a
-# downloaded file.
+# This is per board and never in a release image. A downloaded file gets the
+# same (Wi-Fi only when chosen); with no MAC to go by, its key is tried on the
+# next new generic device that shows up (DOWNLOAD_TRIES).
 
 PROVISION_LINES = ("io set ", "io clear ", "io group ", "name ", "rule set ", "rule clear ", "rule enable ", "bledev ")
 PROVISION_MAX_SCRIPT = 32 * 1024
@@ -2790,11 +2791,14 @@ def provisioned_image(image, mac, wifi=False, recipe=None):
     app = image.name.removesuffix("-factory.bin").rpartition("-")[0]
     _, network = chip_and_network(app)
     where = nvs_image.nvs_partition(data)
-    key = board_id(mac)
-    if where is None or not key:
+    if where is None:
         return data, {"provisioned": False}
+    # A downloaded file has no board yet: kept under a key of its own, which is
+    # not a MAC, until a new device answers to its token (link_prelinked)
+    download = not board_id(mac)
+    key = "DL" + secrets.token_hex(5).upper() if download else board_id(mac)
     nvs = nvs_image.Image()
-    summary = {"provisioned": True, "board": key, "thread": False, "wifi": None, "recipe": False}
+    summary = {"provisioned": True, "board": key, "download": download, "thread": False, "wifi": None, "recipe": False}
     if network == "thread":
         dataset = ha_thread_dataset()
         if dataset:
@@ -2818,9 +2822,16 @@ def provisioned_image(image, mac, wifi=False, recipe=None):
     with pending_lock:
         prelinked = load_prelinked()
         prelinked[key] = {"token": token, "added": int(time.time()), "app": app,
-                          "recipe_in_firmware": summary["recipe"]}
+                          "recipe_in_firmware": summary["recipe"], "download": download}
+        if download:  # the newest few: a file never flashed is not kept for ever
+            old = sorted((k for k, v in prelinked.items() if v.get("download")), key=lambda k: prelinked[k]["added"])
+            for k in old[:-DOWNLOAD_TRIES]:
+                prelinked.pop(k)
         save_prelinked(prelinked)
     return out, summary
+
+
+DOWNLOAD_TRIES = 5  # downloaded files whose key a new device is asked about
 
 
 def link_prelinked(device):
@@ -2828,12 +2839,21 @@ def link_prelinked(device):
     given. Its recipe ran on the device, or waits for the page to apply it."""
     key = board_id(device.get("id"))
     with pending_lock:
-        entry = load_prelinked().get(key)
-    if not entry or linked(device["id"], device["host"], device["address"]):
+        prelinked = load_prelinked()
+    entry = prelinked.get(key)
+    if linked(device["id"], device["host"], device["address"]):
         return None
     host = device["address"]
-    status, text = request(host, "/cmd", entry["token"], b"json")
-    if status != 200:
+    # Installed from a downloaded file: the board was not known, so each recent
+    # download's key is tried, newest first; only the right one is accepted
+    tries = [(key, entry)] if entry else sorted(
+        ((k, v) for k, v in prelinked.items() if v.get("download") and v.get("app") == device.get("app")),
+        key=lambda kv: -kv[1].get("added", 0))[:DOWNLOAD_TRIES]
+    for key, entry in tries:
+        status, text = request(host, "/cmd", entry["token"], b"json")
+        if status == 200:
+            break
+    else:
         return None  # not answering yet, or flashed again since: Link by hand still works
     proxy = {"id": secrets.token_hex(4), "name": proxy_name(host, entry["token"]), "host": host,
              "token": entry["token"], "added": int(time.time()), "device_id": device["id"], "app": device.get("app")}

@@ -128,7 +128,7 @@ class Provisioning(unittest.TestCase):
     def test_thread_board_gets_network_key_and_recipe(self):
         recipe = {"text": "device:\n  name: Qlima\n", "name": "Qlima", "lines": ["io set 0 relay 4 Power", "name Qlima"]}
         out, summary = server.provisioned_image(self.image(), "ac:eb:e6:c9:4f:8c", wifi=True, recipe=recipe)
-        self.assertEqual(summary, {"provisioned": True, "board": "ACEBE6C94F8C", "thread": True,
+        self.assertEqual(summary, {"provisioned": True, "board": "ACEBE6C94F8C", "download": False, "thread": True,
                                    "wifi": "Thuis", "recipe": True})
         nvs = out[0x9000:0x19000]
         self.assertIn(DATASET, nvs)
@@ -150,10 +150,19 @@ class Provisioning(unittest.TestCase):
         _, summary = server.provisioned_image(self.image("octo_bridge"), "ac:eb:e6:c9:4f:8c", recipe=recipe)
         self.assertFalse(summary["recipe"])
 
-    def test_without_mac_the_plain_image(self):
-        image = self.image()
-        out, summary = server.provisioned_image(image, "")
-        self.assertEqual((out, summary), (image.read_bytes(), {"provisioned": False}))
+    def test_downloaded_file_is_set_up_under_a_key_of_its_own(self):
+        out, summary = server.provisioned_image(self.image(), "", wifi=True, recipe={"lines": ["name Office"]})
+        self.assertTrue(summary["provisioned"] and summary["download"] and summary["recipe"])
+        self.assertTrue(summary["board"].startswith("DL") and server.board_id(summary["board"]) == "")
+        entry = server.load_prelinked()[summary["board"]]
+        self.assertTrue(entry["download"])
+        self.assertIn(b"Thuis\0", out[0x9000:0x19000])
+        self.assertIn(hashlib.sha256(entry["token"].encode()).digest(), out[0x9000:0x19000])
+
+    def test_only_the_newest_downloads_are_kept(self):
+        for _ in range(server.DOWNLOAD_TRIES + 3):
+            server.provisioned_image(self.image(), "")
+        self.assertEqual(sum(1 for v in server.load_prelinked().values() if v.get("download")), server.DOWNLOAD_TRIES)
 
     def test_only_recipe_lines(self):
         for bad in ["wifi ssid x", "thread dataset 00", "access revoke 0", "name a\nwifi exit"]:
@@ -192,6 +201,20 @@ class LinkedWhenItShowsUp(unittest.TestCase):
         self.assertNotIn("recipe", server.load_proxies()[0])
         self.assertEqual(server.load_prelinked(), {})
         self.assertIsNone(server.link_prelinked(self.device))  # once
+
+    def test_downloaded_file_found_by_its_key(self):
+        server.save_prelinked({"DLAAAA": {"token": "a" * 48, "added": 1, "app": "mb_generic", "download": True},
+                               "DLBBBB": {"token": "b" * 48, "added": 2, "app": "mb_generic", "download": True},
+                               "DLCCCC": {"token": "c" * 48, "added": 3, "app": "octo_bridge", "download": True}})
+        self.replies[("a" * 48, b"json")] = (200, '{"io":{"name":"Office"}}')
+        proxy = server.link_prelinked(self.device)
+        self.assertEqual((proxy["token"], proxy["device_id"]), ("a" * 48, "ACEBE6C94F8C"))
+        self.assertEqual(sorted(server.load_prelinked()), ["DLBBBB", "DLCCCC"])
+
+    def test_unknown_device_with_no_matching_download_is_left_alone(self):
+        server.save_prelinked({"DLAAAA": {"token": "a" * 48, "added": 1, "app": "mb_generic", "download": True}})
+        self.assertIsNone(server.link_prelinked(self.device))
+        self.assertIn("DLAAAA", server.load_prelinked())
 
     def test_older_firmware_gets_the_recipe_from_the_page(self):
         self.prelink()

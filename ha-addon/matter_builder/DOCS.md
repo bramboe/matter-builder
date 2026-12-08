@@ -77,7 +77,14 @@ Each firmware in a release also has a **factory image** for a new ESP32.
 - **Plug into the Home Assistant machine**: the add-on flashes it itself with
   esptool; works in any browser. The flash backup goes to
   `/share/matter-builder/backups`.
-- **Download the file**: flash it yourself at address 0.
+- **Download the file**: flash it yourself at address 0. The file is set up
+  like a board on USB (below): the add-on's key and the recipe, and the Wi-Fi
+  when you tick it (the file then holds that password: keep it to yourself).
+  The add-on has no MAC to go by, so a new generic device that shows up is
+  asked whether it has the key of one of the last five downloads, and is
+  linked when it does. Without the Wi-Fi, the device opens its setup network
+  ("matter-…"): right after you choose its page password it asks for your
+  Wi-Fi, tries it, and only then goes on.
 
 **Installed over USB, a board is set up for you.** While installing, the
 add-on reads the board's MAC and writes the board's own settings next to the

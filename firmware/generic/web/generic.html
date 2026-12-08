@@ -581,6 +581,7 @@ const TEXT = {
   moveManual: link => `Not reachable yet. Open ${link} yourself.`,
   wizMenu: 'Setup wizard', wizTitle: 'Welcome',
   wizHelp: 'Set up Wi-Fi first: installing then goes over Wi-Fi and is much faster. The device then uses Thread as usual; Wi-Fi is only for setup and updates.',
+  wizTitleAp: 'Connect to your Wi-Fi', wizHelpAp: 'The device needs your Wi-Fi first. It tries the network now, so a wrong password shows here.', wizGoAp: 'Connect',
   wizSkip: 'Skip', wizGo: 'Continue over Wi-Fi', wizMovingTitle: 'Switching to Wi-Fi…', wizSkipped: 'Skipped: everything works over Thread, but it can be slower.',
   resultPassword: c => `Last time the Wi-Fi password was refused (code ${c}). Check the password.`,
   resultNotFound: c => `Last time the Wi-Fi network was not found (code ${c}). Check the name: the device only uses 2.4 GHz.`,
@@ -1689,6 +1690,7 @@ function showConfigMode(c) {
   if (!c) return;
   $('#cfgInfo').textContent = c.ap ? t(wifiDevice ? 'configInfoApWifi' : 'configInfoAp', c.ssid)
     : t('configInfo', c.ssid, c.ip || c.host, Math.ceil(c.remaining / 60));
+  if (wifiInfo) updateWizard(wifiInfo);
 }
 
 // Wait until `url` answers, then open it (the device restarts in between)
@@ -1710,10 +1712,19 @@ function moveTo(url, textEl) {
 
 // First run: no Wi-Fi set on this page, not skipped, nothing connected yet
 let wizardForced = false;
+let apWifiSent = false;
 function updateWizard(w) {
   const firstRun = !!w && w.source !== 'page' && !w.skipped && !!state && !state.io.slots.some(c => c.type !== 'none');
-  const show = !configMode && !wifiDevice && (firstRun || wizardForced);
+  // A Wi-Fi device on its setup network: its own Wi-Fi comes first, right after the password
+  const apWifi = !!configMode && !!configMode.ap && wifiDevice && !apWifiSent;
+  const show = apWifi || (!configMode && !wifiDevice && (firstRun || wizardForced));
   $('#wizard').hidden = !show;
+  if (configMode) $('#cfgView').hidden = apWifi;
+  $('#wizSkip').hidden = apWifi;
+  for (const [el, key] of [['#wizWifi h3', 'wizTitle'], ['#wizWifi > .sub', 'wizHelp'], ['#wizForm button[type=submit]', 'wizGo']]) {
+    $(el).dataset.t = key + (apWifi ? 'Ap' : '');
+    $(el).textContent = t($(el).dataset.t);
+  }
   document.querySelectorAll('#app > .section:not(#wizard):not(#cfgView), #ioSection').forEach(el => {
     el.hidden = show;
   });
@@ -1883,9 +1894,17 @@ $('#cfgExit').onclick = async () => {
 $('#wizForm').onsubmit = async e => {
   e.preventDefault();
   try {
+    const apWifi = $('#wizSkip').hidden;  // the setup-network step (updateWizard)
     if (!await saveWifi($('#wizSsid'), $('#wizPass'))) return;
     $('#wizWifi').hidden = true;
     $('#wizMoving').hidden = false;
+    if (apWifi) {
+      // The network is tried and kept: leave the setup network for it
+      apWifiSent = true;
+      await cmd('wifi exit');
+      $('#wizMovingText').textContent = t('configApDoneWifi', wifiHost);
+      return;
+    }
     await startConfigMode(30, $('#wizMovingText'));
   } catch (err) { toast(t('error') + ': ' + err.message); }
 };

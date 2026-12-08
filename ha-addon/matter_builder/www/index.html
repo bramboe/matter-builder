@@ -1175,7 +1175,7 @@ const TEXT = {
   otherPort: 'Another port',
   noPorts: 'No USB device found on the Home Assistant machine. Plug in the ESP32, then refresh.', refresh: 'Refresh', usbPort: 'USB port',
   choosePort: 'Choose the ESP32’s port', portWarning: 'Check that this is the ESP32: everything on the chosen device is replaced.',
-  confirmPort: n => `Install on “${n}”? Everything on that device is replaced.`, mDownloadHelp: 'Flash it yourself, for example with esptool, at address 0',
+  confirmPort: n => `Install on “${n}”? Everything on that device is replaced.`, mDownloadHelp: 'Flash it yourself, for example with esptool, at address 0. The file is set up for you: the add-on’s key, the recipe and, when ticked, the Wi-Fi',
   backupFirst: 'Back up the ESP32 before installing', next: 'Next', back: 'Back', close: 'Close', done: 'Done',
   wInstalling: 'Installing', usbPick: 'Choose the ESP32’s USB port in the browser window.', usbConnecting: 'Connecting…', usbChip: c => `Found: ${c}`,
   wrongChip: (c, want) => `This board is an ${c}; this firmware is for the ${want}. Go back and choose the firmware for the ${c}.`,
@@ -1202,7 +1202,7 @@ const TEXT = {
   boardWorks: 'Works', boardNot: 'Does not work', boardFlashShort: (mb, need) => `It has ${mb} MB of flash; the firmware needs ${need} MB. Look for a module with ${need} MB or more.`, usbBackup: p => `Saving backup: ${p} %`, usbWriting: p => `Installing: ${p} %`,
   wSetup: 'Connect the ESP32 to your network', wSetupSteps: ['The ESP32 restarts and opens a Wi-Fi network named “Matter-Builder-…”. Join it with your phone or computer.',
     'The device’s page opens: choose a password, then set your Wi-Fi and, for Thread, the Thread network. (On Wi-Fi you can also pair it over Bluetooth with the Home Assistant app, which brings the Wi-Fi network along.)', 'Once it is on your network it shows up here under Discovered. Then link it.'],
-  downloaded: 'Downloaded. Flash it at address 0, then continue.', linkNow: 'Link it now', retry: 'Try again',
+  downloaded: 'Downloaded. Flash it at address 0, then continue.', downloadedSetUp: 'Downloaded. Flash it at address 0 and power the device: it is linked as soon as it shows up.', downloadWifiNote: 'The file holds this Wi-Fi password: keep it to yourself.', linkNow: 'Link it now', retry: 'Try again',
   wLink: 'Link a device', linkHelp: 'Choose a discovered device or enter its device page address. Use the password you set on that page. After Link, press the device’s BOOT button briefly within 2 minutes (on an AirGradient ONE: the button on the back), or switch its power off and on three times.',
   pagePassword: 'Device page password', link: 'Link', wrongPassword: 'That is not the password of the device page. Check it and try again.', needAddress: 'Enter the address of the device, such as 1A2B3C4D5E6F7081.local.',
   pressBoot: s => `Now press the device’s BOOT button briefly (${s} s left). Button out of reach? Switch its power off and on three times.`,
@@ -6146,7 +6146,8 @@ function renderWizard() {
             <button class="plain" onclick="loadPorts()">${t('refresh')}</button></div>
           <div class="sub warnText">${t('portWarning')}</div>`
         : `<div class="row"><div class="label sub">${wiz.ports ? t('noPorts') : t('checking')}</div><button class="plain" onclick="loadPorts()">${t('refresh')}</button></div>`) : ''}
-      ${wiz.method !== 'download' ? provisionChoices() : ''}
+      ${provisionChoices()}
+      ${wiz.method === 'download' && wiz.giveWifi && wiz.provisionInfo?.wifi_ssid ? `<p class="sub">${esc(t('downloadWifiNote'))}</p>` : ''}
       ${wiz.method !== 'download' ? `<label class="check sub"><input type="checkbox" ${wiz.backup ? 'checked' : ''} onchange="wiz.backup = this.checked">${t('backupFirst')}</label>` : ''}
       ${needsDeviceName() ? `<label class="field"><span>${t('deviceName')}</span><input id="wDeviceName" maxlength="32" autocomplete="off" placeholder="${esc(t('deviceNameExample'))}" value="${esc(wiz.deviceName || '')}" oninput="wiz.deviceName = this.value; this.removeAttribute('aria-invalid')" ${wiz.error ? 'aria-invalid="true" aria-describedby="wMethodError"' : ''}></label>` : ''}
       ${wiz.error ? `<p class="error" role="alert" id="wMethodError">${esc(wiz.error)}</p>` : ''}
@@ -6156,7 +6157,7 @@ function renderWizard() {
     const pv = wiz.provision || {};
     const threadFirmware = chipAndNetworkOf(wiz.file) === 'thread';
     const needsAp = threadFirmware ? !pv.thread : !pv.wifi;
-    body = `<p class="sub">${esc(t('arriveGot', pv.thread, pv.wifi))}</p>
+    body = `${pv.download ? `<p class="sub">${esc(t('downloadedSetUp'))}</p>` : ''}<p class="sub">${esc(t('arriveGot', pv.thread, pv.wifi))}</p>
       <p class="notice" role="status">${esc(!needsAp ? t('arriveWait') : threadFirmware ? t('arriveNoThread') : t('arriveNoWifi'))}</p>
       ${wiz.slow ? `<p class="sub warnText">${esc(t('arriveSlow'))}</p>` : ''}
       <div class="actions end"><button class="plain" onclick="closeWizard()">${t('close')}</button>
@@ -6462,14 +6463,23 @@ async function startInstall() {
   }
   if (wiz.method === 'host') { installOnHost(); return; }
   if (wiz.method === 'download') {
+    // Set up like a board on USB (the add-on's key, the recipe, the Wi-Fi when
+    // ticked), without a MAC: the add-on knows it by its key when it shows up
+    let provision = null, data;
+    try {
+      const res = await fetch('api/provision', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({file: wiz.file, mac: '', wifi: !!wiz.giveWifi, recipe: wiz.pendingRecipe || null})});
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || t('jobFailed'));
+      try { provision = JSON.parse(res.headers.get('X-MB-Provision') || 'null'); } catch (e) {}
+      data = await res.blob();
+    } catch (err) { wiz.error = err.message; renderWizard(); return; }
     const a = document.createElement('a');
-    a.href = `api/download/${encodeURIComponent(wiz.file)}`;
+    a.href = URL.createObjectURL(data);
     a.download = wiz.file;
     a.click();
-    // No board to read a MAC from: the recipe waits for the next generic device linked
-    if (wiz.pendingRecipe) api('api/pending-recipe', {mac: '', recipe: wiz.pendingRecipe}).catch(() => {});
-    wiz.status = t('downloaded');
-    go('setup');
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    wiz.status = t(provision?.provisioned ? 'downloadedSetUp' : 'downloaded');
+    afterInstall(provision);
     return;
   }
   wiz.step = 'install'; wiz.error = ''; wiz.progress = undefined;

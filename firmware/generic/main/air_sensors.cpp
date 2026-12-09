@@ -195,7 +195,7 @@ namespace {
 // Averaged and sent every 30 s; no frame for 30 s: no value.
 struct Pms {
     air_parse::PmsReader reader;
-    uint32_t pm1_sum = 0, pm25_sum = 0, pm10_sum = 0;
+    uint32_t pm1_sum = 0, pm25_sum = 0, pm10_sum = 0, cf1_sum = 0;
     uint16_t samples = 0;
     int64_t next = 0;
 };
@@ -208,7 +208,9 @@ bool setup_pms(int slot, const io::Slot& s) {
     return true;
 }
 
-void poll_pms(int slot, const io::Slot&, int64_t now) {
+bool compensation(int self, long& centi_percent, long& centi_celsius);
+
+void poll_pms(int slot, const io::Slot& s, int64_t now) {
     Pms& st = pms[slot];
     const int port = uart_of[slot];
     if (port < 0) return;
@@ -219,6 +221,7 @@ void poll_pms(int slot, const io::Slot&, int64_t now) {
         st.pm1_sum += st.reader.pm1;
         st.pm25_sum += st.reader.pm25;
         st.pm10_sum += st.reader.pm10;
+        st.cf1_sum += st.reader.pm25_cf1;
         ++st.samples;
     }
     if (now < st.next) return;
@@ -229,10 +232,16 @@ void poll_pms(int slot, const io::Slot&, int64_t now) {
         io::report_measurement(slot, 2, -1);
         return;
     }
-    io::report_measurement(slot, 0, (st.pm25_sum + st.samples / 2) / st.samples);  // µg/m³
+    long pm25 = (st.pm25_sum + st.samples / 2) / st.samples;  // µg/m³
+    // Setting 1: the EPA correction, with another connection's humidity
+    long rh, t;
+    if (io::number_of(s) == 1 && compensation(slot, rh, t)) {
+        pm25 = air_parse::pm25_epa2021(static_cast<float>(st.cf1_sum) / st.samples, rh / 100.0f);
+    }
+    io::report_measurement(slot, 0, pm25);
     io::report_measurement(slot, 1, (st.pm10_sum + st.samples / 2) / st.samples);
     io::report_measurement(slot, 2, (st.pm1_sum + st.samples / 2) / st.samples);
-    st.pm1_sum = st.pm25_sum = st.pm10_sum = 0;
+    st.pm1_sum = st.pm25_sum = st.pm10_sum = st.cf1_sum = 0;
     st.samples = 0;
 }
 
@@ -297,17 +306,18 @@ bool setup_sgp41(int slot, const io::Slot& s) {
 }
 
 // Humidity and temperature for the compensation: of the first other
-// connection that measures them, else the sensor's defaults (50 %, 25 °C)
-void compensation(int self, long& centi_percent, long& centi_celsius) {
+// connection that measures them (true), else the SGP41's defaults (50 %, 25 °C)
+bool compensation(int self, long& centi_percent, long& centi_celsius) {
     centi_percent = 5000, centi_celsius = 2500;
     for (int i = 0; i < io::SLOTS; ++i) {
         int16_t c = 0;
         uint16_t p = 0;
         if (i != self && io::climate(i, c, p) && p <= 10000) {
             centi_percent = p, centi_celsius = c;
-            return;
+            return true;
         }
     }
+    return false;
 }
 
 void poll_sgp41(int slot, const io::Slot&, int64_t now) {
@@ -359,7 +369,9 @@ void register_types() {
     io::register_driver(d);
     d.type = "pms5003", d.title = "Particulate matter sensor (PMS5003)", d.matter = Matter::particulate;
     d.setup = setup_pms, d.poll = poll_pms;
+    d.number_label = "PM2.5 correction (0 none, 1 EPA 2021)";
     io::register_driver(d);
+    d.number_label = nullptr;
 
     d = {};
     d.pins = 1;

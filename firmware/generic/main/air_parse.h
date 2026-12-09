@@ -47,11 +47,13 @@ inline int s8_ppm(const uint8_t* answer, int length) {
 
 // PMS5003 / PMS7003 frames, fed byte by byte: 0x42 0x4D, length 28, thirteen
 // 16-bit values, a 16-bit sum of the 30 bytes before it. Values 4 and 5
-// (bytes 10-15) are PM1.0, PM2.5 and PM10 under atmospheric conditions.
+// (bytes 10-15) are PM1.0, PM2.5 and PM10 under atmospheric conditions;
+// value 2 (bytes 6-7) is PM2.5 at "CF=1", what the EPA correction is made for.
 struct PmsReader {
     uint8_t frame[32] = {};
     uint8_t have = 0;
     uint16_t pm1 = 0, pm25 = 0, pm10 = 0;  // of the last good frame
+    uint16_t pm25_cf1 = 0;
 
     // true when this byte completed a good frame (pm25 and pm10 are new)
     bool feed(uint8_t b) {
@@ -68,6 +70,7 @@ struct PmsReader {
         uint16_t sum = 0;
         for (int i = 0; i < 30; ++i) sum += frame[i];
         if (sum != ((frame[30] << 8) | frame[31])) return false;
+        pm25_cf1 = (frame[6] << 8) | frame[7];
         pm1 = (frame[10] << 8) | frame[11];
         pm25 = (frame[12] << 8) | frame[13];
         pm10 = (frame[14] << 8) | frame[15];
@@ -88,10 +91,33 @@ inline uint8_t co2_level(long ppm) {
     return 6;
 }
 
-// From PM2.5 in µg/m³ (the European Air Quality Index bands)
+// PM2.5 in µg/m³ from a Plantower sensor's CF=1 PM2.5 and the relative
+// humidity in %: the US EPA's 2021 correction (Barkjohn et al., extended for
+// smoke above 50 µg/m³), made for these sensors, which read high in damp air
+inline long pm25_epa2021(float pa, float rh) {
+    float pm;
+    if (pa < 30) {
+        pm = 0.524f * pa - 0.0862f * rh + 5.75f;
+    } else if (pa < 50) {
+        const float w = pa / 20 - 1.5f;
+        pm = (0.786f * w + 0.524f * (1 - w)) * pa - 0.0862f * rh + 5.75f;
+    } else if (pa < 210) {
+        pm = 0.786f * pa - 0.0862f * rh + 5.75f;
+    } else if (pa < 260) {
+        const float w = pa / 50 - 4.2f;
+        pm = (0.69f * w + 0.786f * (1 - w)) * pa - 0.0862f * rh * (1 - w) + 2.966f * w + 5.75f * (1 - w) +
+             8.84e-4f * pa * pa * w;
+    } else {
+        pm = 2.966f + 0.69f * pa + 8.84e-4f * pa * pa;
+    }
+    return pm <= 0 ? 0 : static_cast<long>(pm + 0.5f);
+}
+
+// From PM2.5 in µg/m³: the European Air Quality Index bands as the EEA
+// revised them in 2024 after the WHO's 2021 guidelines (hourly values)
 inline uint8_t pm25_level(long ugm3) {
     if (ugm3 < 0) return 0;
-    static const long upper[] = {10, 20, 25, 50, 75};
+    static const long upper[] = {5, 15, 50, 90, 140};
     for (int i = 0; i < 5; ++i) {
         if (ugm3 <= upper[i]) return static_cast<uint8_t>(i + 1);
     }

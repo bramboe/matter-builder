@@ -10,7 +10,7 @@ device:
 
 connections:
   - { slot: 0, type: senseair_s8, pin: 1, pin2: 0, name: CO2 }
-  - { slot: 1, type: pms5003, pin: 21, pin2: 20, name: Particulate matter }
+  - { slot: 1, type: pms5003, pin: 21, pin2: 20, number: 1, name: Particulate matter }
   - { slot: 2, type: sht4x, pin: 7, scl: 6, name: Climate }
   - { slot: 3, type: led_strip, pin: 10, number: 11, name: Indicator }
   - { slot: 4, type: hw_watchdog, pin: 2, name: Watchdog }

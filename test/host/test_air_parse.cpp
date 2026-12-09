@@ -12,6 +12,7 @@ static std::vector<uint8_t> pms_frame(uint16_t pm25, uint16_t pm10) {
     std::vector<uint8_t> f(32, 0);
     f[0] = 0x42, f[1] = 0x4D, f[2] = 0, f[3] = 28;
     f[4] = 0, f[5] = 9;                // PM1.0 CF=1, not used
+    f[6] = 0, f[7] = 11;               // PM2.5 CF=1
     f[10] = 0, f[11] = 7;              // PM1.0 atmospheric
     f[12] = pm25 >> 8, f[13] = pm25 & 0xFF;
     f[14] = pm10 >> 8, f[15] = pm10 & 0xFF;
@@ -68,7 +69,7 @@ int main() {
     for (uint8_t b : bytes) {
         if (r.feed(b)) {
             ++good;
-            if (good == 1) assert(r.pm1 == 7 && r.pm25 == 12 && r.pm10 == 25);
+            if (good == 1) assert(r.pm1 == 7 && r.pm25 == 12 && r.pm10 == 25 && r.pm25_cf1 == 11);
         }
     }
     // The cut-off frame swallows the start of the next one: only the first counts
@@ -88,9 +89,17 @@ int main() {
     assert(air_parse::co2_level(-1) == 0 && air_parse::co2_level(450) == 1 && air_parse::co2_level(800) == 1);
     assert(air_parse::co2_level(801) == 2 && air_parse::co2_level(1200) == 3 && air_parse::co2_level(1800) == 4);
     assert(air_parse::co2_level(3000) == 5 && air_parse::co2_level(6000) == 6);
-    assert(air_parse::pm25_level(-1) == 0 && air_parse::pm25_level(8) == 1 && air_parse::pm25_level(15) == 2);
-    assert(air_parse::pm25_level(25) == 3 && air_parse::pm25_level(40) == 4 && air_parse::pm25_level(70) == 5);
-    assert(air_parse::pm25_level(200) == 6);
+    // the EEA's revised bands (2024): 5, 15, 50, 90, 140
+    assert(air_parse::pm25_level(-1) == 0 && air_parse::pm25_level(5) == 1 && air_parse::pm25_level(6) == 2);
+    assert(air_parse::pm25_level(15) == 2 && air_parse::pm25_level(16) == 3 && air_parse::pm25_level(50) == 3);
+    assert(air_parse::pm25_level(90) == 4 && air_parse::pm25_level(140) == 5 && air_parse::pm25_level(141) == 6);
+    // the EPA's 2021 correction: its pieces, and where they meet
+    assert(air_parse::pm25_epa2021(20, 50) == 12 && air_parse::pm25_epa2021(100, 50) == 80);
+    assert(air_parse::pm25_epa2021(300, 50) == 290 && air_parse::pm25_epa2021(0, 90) == 0);
+    for (double edge : {30.0, 50.0, 210.0, 260.0}) {
+        const long below = air_parse::pm25_epa2021(edge - 0.001, 40), at = air_parse::pm25_epa2021(edge, 40);
+        assert(below - at <= 1 && at - below <= 1);
+    }
 
     // Sensirion: the datasheet's example, CRC of 0xBEEF is 0x92
     assert(air_parse::sensirion_crc(0xBE, 0xEF) == 0x92);

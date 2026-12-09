@@ -16,6 +16,7 @@ static std::vector<uint8_t> pms_frame(uint16_t pm25, uint16_t pm10) {
     f[10] = 0, f[11] = 7;              // PM1.0 atmospheric
     f[12] = pm25 >> 8, f[13] = pm25 & 0xFF;
     f[14] = pm10 >> 8, f[15] = pm10 & 0xFF;
+    f[16] = 0x04, f[17] = 0xD2;        // 1234 particles of 0.3 µm and up per 0.1 L
     uint16_t sum = 0;
     for (int i = 0; i < 30; ++i) sum += f[i];
     f[30] = sum >> 8, f[31] = sum & 0xFF;
@@ -69,7 +70,7 @@ int main() {
     for (uint8_t b : bytes) {
         if (r.feed(b)) {
             ++good;
-            if (good == 1) assert(r.pm1 == 7 && r.pm25 == 12 && r.pm10 == 25 && r.pm25_cf1 == 11);
+            if (good == 1) assert(r.pm1 == 7 && r.pm25 == 12 && r.pm10 == 25 && r.pm25_cf1 == 11 && r.count03 == 1234);
         }
     }
     // The cut-off frame swallows the start of the next one: only the first counts
@@ -93,6 +94,10 @@ int main() {
     assert(air_parse::pm25_level(-1) == 0 && air_parse::pm25_level(5) == 1 && air_parse::pm25_level(6) == 2);
     assert(air_parse::pm25_level(15) == 2 && air_parse::pm25_level(16) == 3 && air_parse::pm25_level(50) == 3);
     assert(air_parse::pm25_level(90) == 4 && air_parse::pm25_level(140) == 5 && air_parse::pm25_level(141) == 6);
+    // the US AQI of PM2.5 (EPA 2024 breakpoints)
+    assert(air_parse::us_aqi_pm25(-1) == -1 && air_parse::us_aqi_pm25(0) == 0 && air_parse::us_aqi_pm25(9) == 50);
+    assert(air_parse::us_aqi_pm25(10) == 51 && air_parse::us_aqi_pm25(35) == 100 && air_parse::us_aqi_pm25(55) == 150);
+    assert(air_parse::us_aqi_pm25(125) == 200 && air_parse::us_aqi_pm25(225) == 300 && air_parse::us_aqi_pm25(400) == 500);
     // the EPA's 2021 correction: its pieces, and where they meet
     assert(air_parse::pm25_epa2021(20, 50) == 12 && air_parse::pm25_epa2021(100, 50) == 80);
     assert(air_parse::pm25_epa2021(300, 50) == 290 && air_parse::pm25_epa2021(0, 90) == 0);

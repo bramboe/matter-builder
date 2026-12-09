@@ -195,7 +195,8 @@ namespace {
 // Averaged and sent every 30 s; no frame for 30 s: no value.
 struct Pms {
     air_parse::PmsReader reader;
-    uint32_t pm1_sum = 0, pm25_sum = 0, pm10_sum = 0, cf1_sum = 0;
+    uint32_t pm1_sum = 0, pm25_sum = 0, pm10_sum = 0, cf1_sum = 0, count03_sum = 0;
+    long count03 = -1;  // the last average
     uint16_t samples = 0;
     int64_t next = 0;
 };
@@ -222,10 +223,12 @@ void poll_pms(int slot, const io::Slot& s, int64_t now) {
         st.pm25_sum += st.reader.pm25;
         st.pm10_sum += st.reader.pm10;
         st.cf1_sum += st.reader.pm25_cf1;
+        st.count03_sum += st.reader.count03;
         ++st.samples;
     }
     if (now < st.next) return;
     st.next = now + 30 * SECOND;
+    st.count03 = st.samples ? static_cast<long>(st.count03_sum / st.samples) : -1;
     if (st.samples == 0) {
         io::report_measurement(slot, 0, -1);
         io::report_measurement(slot, 1, -1);
@@ -241,7 +244,7 @@ void poll_pms(int slot, const io::Slot& s, int64_t now) {
     io::report_measurement(slot, 0, pm25);
     io::report_measurement(slot, 1, (st.pm10_sum + st.samples / 2) / st.samples);
     io::report_measurement(slot, 2, (st.pm1_sum + st.samples / 2) / st.samples);
-    st.pm1_sum = st.pm25_sum = st.pm10_sum = st.cf1_sum = 0;
+    st.pm1_sum = st.pm25_sum = st.pm10_sum = st.cf1_sum = st.count03_sum = 0;
     st.samples = 0;
 }
 
@@ -359,6 +362,13 @@ void poll_sgp41(int slot, const io::Slot&, int64_t now) {
 }
 
 }  // namespace
+
+long pm03_count() {
+    for (int i = 0; i < io::SLOTS; ++i) {
+        if (pms[i].count03 >= 0) return pms[i].count03;  // only a PMS5003 connection sets it
+    }
+    return -1;
+}
 
 void register_types() {
     using io::Matter;

@@ -54,6 +54,7 @@ struct PmsReader {
     uint8_t have = 0;
     uint16_t pm1 = 0, pm25 = 0, pm10 = 0;  // of the last good frame
     uint16_t pm25_cf1 = 0;
+    uint16_t count03 = 0;  // particles of 0.3 µm and up per 0.1 litre (value 7, bytes 16-17)
 
     // true when this byte completed a good frame (pm25 and pm10 are new)
     bool feed(uint8_t b) {
@@ -71,6 +72,7 @@ struct PmsReader {
         for (int i = 0; i < 30; ++i) sum += frame[i];
         if (sum != ((frame[30] << 8) | frame[31])) return false;
         pm25_cf1 = (frame[6] << 8) | frame[7];
+        count03 = (frame[16] << 8) | frame[17];
         pm1 = (frame[10] << 8) | frame[11];
         pm25 = (frame[12] << 8) | frame[13];
         pm10 = (frame[14] << 8) | frame[15];
@@ -111,6 +113,19 @@ inline long pm25_epa2021(float pa, float rh) {
         pm = 2.966f + 0.69f * pa + 8.84e-4f * pa * pa;
     }
     return pm <= 0 ? 0 : static_cast<long>(pm + 0.5f);
+}
+
+// The US AQI (0-500) of PM2.5 in µg/m³, with the EPA's 2024 breakpoints
+// (good up to 9.0); -1 for no value
+inline long us_aqi_pm25(long ugm3) {
+    if (ugm3 < 0) return -1;
+    static const long c[] = {0, 9, 35, 55, 125, 225, 325};  // whole µg/m³ edges
+    static const long a[] = {0, 50, 100, 150, 200, 300, 500};
+    if (ugm3 >= 325) return 500;
+    int k = 0;
+    while (ugm3 > c[k + 1]) ++k;
+    const long lo = k == 0 ? 0 : c[k] + 1, alo = k == 0 ? 0 : a[k] + 1;
+    return alo + ((a[k + 1] - alo) * (ugm3 - lo) + (c[k + 1] - lo) / 2) / (c[k + 1] - lo);
 }
 
 // From PM2.5 in µg/m³: the European Air Quality Index bands as the EEA

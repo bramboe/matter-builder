@@ -20,3 +20,8 @@ CONFIG_SUPPORT_VALVE_CONFIGURATION_AND_CONTROL_CLUSTER=n
 # pins (20, 21) are free for serial sensors (main/air_sensors.cpp)
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_CONSOLE_UART_DEFAULT=n
+# Matter's own log with errors only: its progress lines filled the app
+# slot (the room the AirGradient display needed); the firmware's own log
+# (Matter Builder's lines) stays at info
+CONFIG_CHIP_LOG_DEFAULT_LEVEL_EQUALS_LOG_DEFAULT_LEVEL=n
+CONFIG_CHIP_LOG_DEFAULT_LEVEL_ERROR=y

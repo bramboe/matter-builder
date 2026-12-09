@@ -131,13 +131,13 @@ AIR_DRIVERS = {
     "sgp41": {"type": "sgp41", "title": "VOC and NOx sensor (SGP41)", "matter": "voc", "pins": 2, "number": None, "i2c": True,
               "description": "I2C VOC and NOx index (1-500, after a minute of learning). Pin is SDA and pin2 is SCL; may share them."},
     "oled": {"type": "oled", "title": "Display (OLED, SH1106 or SSD1306)", "matter": "dimmable", "pins": 2, "i2c": True,
-             "number": "Controller (0 SH1106, 1 SSD1306)", "number2": "Upside down (bit 0), what it shows (bits 1-9, 11), °F (bit 10)",
-             "description": "A 128x64 I2C display showing CO2, PM2.5, temperature, humidity, VOC and NOx; Matter switches it and sets its brightness (use power: on). shows: a list of clock, date, co2, pm1, pm25, pm10, temperature, humidity, voc, nox, and fahrenheit for °F (none: CO2, PM2.5, climate, VOC, NOx); upside_down: true. Pin is SDA, pin2 SCL."},
+             "number": "Controller (0 SH1106, 1 SSD1306)", "number2": "Upside down (bit 0), what it shows (bits 1-9, 11-13), °F (bit 10)",
+             "description": "A 128x64 I2C display showing CO2, PM2.5, temperature, humidity, VOC and NOx; Matter switches it and sets its brightness (use power: on). shows: a list of clock, date, co2, pm03 (particles of 0.3 µm and up per 0.1 L), pm1, pm25, aqi (the US AQI of PM2.5), pm10, temperature, humidity, voc, nox, and fahrenheit for °F (none: CO2, PM2.5, climate, VOC, NOx); upside_down: true. Pin is SDA, pin2 SCL."},
 }
 BUILTIN_DRIVERS.update(EXTRA_DRIVERS)
 # What an oled can show (setting 2, bits 1-11 in this list; bit 10 is the
 # temperature in °F, not a line). On the screen PM1.0 comes before PM2.5.
-DISPLAY_ITEMS = ["clock", "date", "co2", "pm25", "pm10", "temperature", "humidity", "voc", "nox", "fahrenheit", "pm1"]
+DISPLAY_ITEMS = ["clock", "date", "co2", "pm25", "pm10", "temperature", "humidity", "voc", "nox", "fahrenheit", "pm1", "pm03", "aqi"]
 BUILTIN_DRIVERS.update(AIR_DRIVERS)
 
 

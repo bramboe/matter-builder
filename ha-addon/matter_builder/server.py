@@ -70,6 +70,8 @@ SPEC_TOOLS = SRC / "tools" if (SRC / "tools" / "mb_generate.py").is_file() else 
 sys.path.insert(0, str(SPEC_TOOLS))
 from mb_generate import BRIDGE_DEFAULT_PACKETS, apply_bridge_packets, bridge_packets  # noqa: E402
 sys.path[0] = str(HERE)
+import mb_storage
+from mb_health import health_verdict
 import nvs_image  # noqa: E402  (next to this file)
 sys.path.pop(0)
 RELEASE_KEY = HERE / "release-key.pem"
@@ -122,11 +124,6 @@ def load_settings():
         return {**defaults, **json.loads(SETTINGS.read_text())}
     except (OSError, ValueError):
         return defaults
-
-
-def save_settings(settings):
-    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(json.dumps(settings))
 
 
 def load_wifi_default():
@@ -559,7 +556,7 @@ def start_job(kind, title, target):
     with lock:
         if job["running"]:
             return False
-        job.update(kind=kind, running=True, ok=None, started=time.time(), title=title, provision=None)
+        job.update(kind=kind, running=True, ok=None, started=time.time(), title=title, provision=None, counts=None)
     JOB_LOG.parent.mkdir(parents=True, exist_ok=True)
     JOB_LOG.write_text("")
 
@@ -713,7 +710,7 @@ def fetch_over_wifi(proxy, image):
     return False
 
 
-def update_proxy(proxy, image):
+def update_proxy(proxy, image, *, automatic=False):
     """The image over Wi-Fi: the device fetching it (fast), else the device in
     configuration mode reached by the add-on, else over Thread (slow)."""
     log(f"== Update {proxy['name']} with {image.name}")
@@ -721,6 +718,11 @@ def update_proxy(proxy, image):
     if status != 200:
         log(f"!! Proxy not reachable: {text.strip()}")
         return False
+    if automatic:
+        version = system_version(proxy, text)
+        if not version or not newer_image(proxy, image.name, version):
+            log("!! Version changed or unknown, upload cancelled")
+            return False
     log(text.strip().splitlines()[0])
 
     # A Wi-Fi device (the classic ESP32, or a C6 set up on Wi-Fi) is on Wi-Fi
@@ -950,6 +952,7 @@ def check_source(src):
         return result
     result.update(data=json.loads(manifest), assets=assets, api_assets=api_assets)
     result["release"] = result["data"].get("release")
+    result["notes"] = (info.get("body") or "")[:6000]
     return result
 
 
@@ -974,7 +977,7 @@ def check_releases():
         release_state.update(error=own["error"], sources=sources_state)
         return
     release_state.update(release=own["release"], error=own["error"], checked=int(time.time()),
-                         sources=sources_state, **merged)
+                         sources=sources_state, notes={r["repo"]: r.get("notes", "") for r in results}, **merged)
     if merged["images"] or merged["factory"]:
         try:
             RELEASES.mkdir(parents=True, exist_ok=True)
@@ -1768,17 +1771,17 @@ def ignored_devices():
 
 
 def set_ignored(device_id, on):
-    settings = load_settings()
-    ignored = settings.get("ignored") if isinstance(settings.get("ignored"), dict) else {}
+    with mb_storage.edit_settings(SETTINGS) as settings:
+        ignored = settings.get("ignored") if isinstance(settings.get("ignored"), dict) else {}
+        if on:
+            with lock:
+                device = dict(found.get(device_id) or {})
+            ignored[device_id] = {"app": device.get("app", ""), "host": device.get("host", ""), "since": int(time.time())}
+        else:
+            ignored.pop(device_id, None)
+        settings["ignored"] = ignored
     if on:
-        with lock:
-            device = dict(found.get(device_id) or {})
-        ignored[device_id] = {"app": device.get("app", ""), "host": device.get("host", ""), "since": int(time.time())}
         dismiss(device_id)
-    else:
-        ignored.pop(device_id, None)
-    settings["ignored"] = ignored
-    save_settings(settings)
 
 
 def found_unlinked():
@@ -2129,27 +2132,66 @@ def newest_firmware(app):
     return max(names, key=version_key, default=None)
 
 
+def system_version(proxy, text):
+    first = text.partition("\n")[0].split(" (")[0]
+    app, _, version = first.rsplit(": ", 1)[-1].rpartition(" ")
+    if app == proxy.get("app") and re.fullmatch(r"[0-9]+(?:[.][0-9]+)*", version):
+        return version
+    return None
+
+
+def newer_image(proxy, name, version):
+    prefix = proxy["app"] + "-"
+    target = name.removeprefix(prefix).removesuffix(".bin")
+    if not name.startswith(prefix) or not re.fullmatch(r"[0-9]+(?:[.][0-9]+)*", target):
+        raise ValueError(f"Unknown firmware version: {name}")
+    return version_key(name) > version_key(version)
+
+
+def update_one(proxy):
+    name = newest_firmware(proxy["app"]) if proxy.get("app") else None
+    if not name:
+        log(f"== {proxy['name']}: no firmware, skipped")
+        return "skipped"
+    status, system = command(proxy, "system")
+    version = system_version(proxy, system) if status == 200 else None
+    if not version:
+        log(f"!! {proxy['name']}: cannot verify running firmware")
+        return "failed"
+    if not newer_image(proxy, name, version):
+        log(f"== {proxy['name']}: already on {version}")
+        return "skipped"
+    image = FIRMWARE / name
+    if not image.is_file():
+        image = release_image(name)
+    if image and update_proxy(proxy, image, automatic=True):
+        return "updated"
+    log(f"!! {proxy['name']}: update failed")
+    return "failed"
+
+
+def update_batch(night):
+    devices = [p for p in load_proxies() if not night or p.get("auto_update")]
+    counts = dict(updated=0, failed=0, skipped=0)
+    for index, proxy in enumerate(devices):
+        try:
+            result = update_one(proxy)
+        except Exception as err:
+            log(f"!! {proxy['name']}: {err!r}")
+            result = "failed"
+        counts[result] += 1
+        if result == "failed" and not night:
+            log("!! Stopped: the other devices keep their firmware")
+            counts["skipped"] += len(devices) - index - 1
+            break
+    with lock:
+        job["counts"] = counts
+    log("== {updated} updated, {failed} failed, {skipped} skipped".format(**counts))
+    return counts["failed"] == 0
+
+
 def update_all():
-    """Every proxy to the newest firmware of its own application, one after the
-    other; stops at the first that does not come back."""
-    for proxy in load_proxies():
-        app = proxy.get("app")
-        name = newest_firmware(app) if app else None
-        if not name:
-            log(f"== {proxy['name']}: no firmware for '{app}', skipped")
-            continue
-        status, system = command(proxy, "system")
-        running = (system.split("\n")[0].split(": ")[-1].split(" (")[0] if status == 200 else "")
-        current_version = running.rsplit(" ", 1)[-1]
-        if running and version_key(f"x-{current_version}.bin") >= version_key(name):
-            log(f"== {proxy['name']}: already on {running}")
-            continue
-        image = FIRMWARE / name if (FIRMWARE / name).is_file() else release_image(name)
-        if not update_proxy(proxy, image):
-            log("!! Stopped: the other proxies keep their firmware")
-            return False
-    log("== All proxies up to date")
-    return True
+    return update_batch(False)
 
 
 BRIDGE_PACKET_REVISION = "f6a1cb819667756025a5bdca35bb8aa894b6fe84"
@@ -2251,35 +2293,8 @@ def bridge_build_and_upload(proxy, base, edits):
     return True
 
 
-def running_version(proxy):
-    """The running firmware's version ("1.0.17"), or None when the device does not answer."""
-    status, system = command(proxy, "system")
-    if status != 200:
-        return None
-    return system.split("\n")[0].split(" (")[0].rsplit(" ", 1)[-1]
-
-
 def night_updates():
-    """Devices with automatic updates on, each to the newest firmware of its
-    own application, one after the other."""
-    done = 0
-    for proxy in [p for p in load_proxies() if p.get("auto_update")]:
-        app = proxy.get("app")
-        name = newest_firmware(app) if app else None
-        version = running_version(proxy)
-        if not name or version is None:
-            log(f"== {proxy['name']}: " + ("not reachable, skipped" if version is None else "no firmware, skipped"))
-            continue
-        if version_key(f"x-{version}.bin") >= version_key(name):
-            log(f"== {proxy['name']}: already up to date ({version})")
-            continue
-        image = FIRMWARE / name if (FIRMWARE / name).is_file() else release_image(name)
-        if update_proxy(proxy, image):
-            done += 1
-        else:
-            log(f"!! {proxy['name']} did not update; the others go on")
-    log(f"== Night updates done: {done} updated")
-    return True
+    return update_batch(True)
 
 
 def night_loop():
@@ -2295,8 +2310,8 @@ def night_loop():
             continue
         check_releases()  # the newest release, not the one from hours ago
         if start_job("update", "night", night_updates):
-            settings["night_done"] = today
-            save_settings(settings)
+            with mb_storage.edit_settings(SETTINGS) as latest:
+                latest["night_done"] = today
         # a job already running: tried again in five minutes, still within the hour
 
 
@@ -2375,240 +2390,6 @@ def health_loop():
                 health_sample(proxy)
             except Exception as err:  # one device must not stop the others
                 print(f"health {proxy.get('name')}: {err}", flush=True)
-
-
-def grown(samples, key, parent=None):
-    """How much a counter of the device grew over the samples (restarts reset it)."""
-    total, previous, previous_up = 0, None, None
-    for sample in samples:
-        net = sample.get("net") or {}
-        value = (net.get(parent) or {}).get(key) if parent else net.get(key)
-        up = sample.get("uptime")
-        if not isinstance(value, (int, float)):
-            continue
-        if previous is not None and up is not None and previous_up is not None and up >= previous_up:
-            total += max(0, value - previous)
-        previous, previous_up = value, up
-    return total
-
-
-def restarts(samples):
-    ups = [s["uptime"] for s in samples if s.get("ok") and isinstance(s.get("uptime"), (int, float))]
-    return sum(1 for a, b in zip(ups, ups[1:]) if b < a)
-
-
-def crashes(samples):
-    """Restarts in the samples that were a crash or a watchdog, not an update or a power cut."""
-    count, previous = 0, None
-    for sample in samples:
-        up = sample.get("uptime") if sample.get("ok") else None
-        if not isinstance(up, (int, float)):
-            continue
-        if previous is not None and up < previous and sample.get("reset") in ("crash", "watchdog"):
-            count += 1
-        previous = up
-    return count
-
-
-def kb(size):
-    return f"{size / 1024:.0f} KB" if size >= 10240 else f"{size / 1024:.1f} KB"
-
-
-def memory_link(ok):
-    """The device's memory over the day: how low it got, fragmentation, the
-    tightest task stack and crashes. None when the firmware does not say."""
-    with_memory = [s for s in ok if isinstance(s.get("heap_min"), int)]
-    if not with_memory:
-        return None
-    # Since its last restart only: the lowest point is counted from each
-    # start, and a restart (an update, say) begins with a clean slate
-    start = 0
-    for i in range(1, len(with_memory)):
-        before, now = with_memory[i - 1].get("uptime"), with_memory[i].get("uptime")
-        if isinstance(before, (int, float)) and isinstance(now, (int, float)) and now < before:
-            start = i
-    with_memory = with_memory[start:]
-    last = with_memory[-1]
-    lowest = min(s["heap_min"] for s in with_memory)
-    block, free = last.get("heap_block"), last.get("heap")
-    stacks = last.get("stacks") or {}
-    task, left = min(stacks.items(), key=lambda item: item[1]) if stacks else (None, None)
-    crashed = crashes(ok)
-    name = "Device memory"
-    if left is not None and left < 256:
-        return {"name": name, "state": "bad",
-                "text": f"The task “{task}” has only {left} bytes of stack left: a crash is close. Please report this."}
-    if lowest < 8192:
-        return {"name": name, "state": "bad",
-                "text": f"Almost out of memory: {kb(lowest)} free at its lowest. It may restart by itself; fewer connections help."}
-    if crashed >= 2:
-        return {"name": name, "state": "bad", "text": f"Restarted after a crash {crashed}× in the last day."}
-    if left is not None and left < 768:
-        return {"name": name, "state": "warn", "text": f"The task “{task}” is low on stack ({left} bytes left)."}
-    if lowest < 20480:
-        return {"name": name, "state": "warn", "text": f"Memory ran low: {kb(lowest)} free at its lowest."}
-    if isinstance(block, int) and isinstance(free, int) and block < 12288 and block < free // 3:
-        return {"name": name, "state": "warn",
-                "text": f"Memory is fragmented: {kb(free)} free, but the largest piece is {kb(block)}. A restart tidies it."}
-    if crashed:
-        return {"name": name, "state": "warn", "text": "Restarted after a crash once in the last day."}
-    detail = f"; tightest stack: {task}, {kb(left)} left" if task else ""
-    return {"name": name, "state": "ok", "text": f"{kb(free) if isinstance(free, int) else kb(lowest)} free, {kb(lowest)} at its lowest{detail}."}
-
-
-def controllers_link(ok):
-    """Paired is not the same as connected: a controller that is paired but
-    holds no connection is what Apple Home shows as "No Response". None when
-    the firmware does not say."""
-    with_matter = [s for s in ok if isinstance(s.get("matter"), dict) and isinstance(s["matter"].get("fabrics"), int)]
-    if not with_matter:
-        return None
-    last = with_matter[-1]["matter"]
-    fabrics, connected = last["fabrics"], last.get("connected") or 0
-    name = "Matter controllers"
-    if fabrics == 0:
-        return {"name": name, "state": "unknown", "text": "Not paired with a controller yet."}
-    # How long none has been connected: the checks in a row that say so
-    silent = 0
-    for sample in reversed(with_matter):
-        if (sample["matter"].get("connected") or 0) > 0 or not sample["matter"].get("fabrics"):
-            break
-        silent += 1
-    plural = "s" if fabrics != 1 else ""
-    if connected == 0 and silent >= 2:
-        since = clock_text(with_matter[-silent]["t"])
-        return {"name": name, "state": "warn",
-                "text": f"Paired with {fabrics} controller{plural}, but none has been connected since {since} "
-                        "(Apple Home shows that as “No Response”). Check the controller, or its way to this device."}
-    if connected == 0:
-        return {"name": name, "state": "ok", "text": f"Paired with {fabrics} controller{plural}; none connected at this moment."}
-    return {"name": name, "state": "ok", "text": f"{connected} of {fabrics} controller{plural} connected."}
-
-
-def clock_text(t):
-    return time.strftime("%H:%M", time.localtime(t))
-
-
-def health_verdict(samples, others_down=False):
-    """Per link: "ok", "warn" or "bad" with a sentence; and one summary up top."""
-    if not samples:
-        return {"summary": "No measurements yet: the first one comes within five minutes.", "state": "unknown",
-                "links": []}
-    ok = [s for s in samples if s.get("ok")]
-    latest, last_ok = samples[-1], (ok[-1] if ok else None)
-    net = (last_ok or {}).get("net") or {}
-    thread = net.get("kind", "thread") == "thread"
-    links = []
-
-    # 1. The device and its own network
-    detaches, changes = grown(ok, "detaches"), grown(ok, "parent_changes")
-    rebooted = restarts(ok)
-    if not net:
-        links.append({"name": "Device", "state": "unknown",
-                      "text": "This firmware does not report its network yet (update it for network health)."})
-    elif thread:
-        parent = net.get("parent") or {}
-        rssi = parent.get("rssi")
-        tx, retry = grown(ok, "tx"), grown(ok, "tx_retry")
-        name = "Device ↔ Thread mesh"
-        if not net.get("attached"):
-            links.append({"name": name, "state": "bad", "text": "Not connected to the Thread network."})
-        elif (isinstance(rssi, int) and rssi < -85) or parent.get("lqi_in", 3) <= 1:
-            links.append({"name": name, "state": "warn",
-                          "text": f"Weak signal to its parent ({rssi} dBm). A mains-powered Thread device closer by helps."})
-        elif detaches >= 3 or changes >= 6:
-            links.append({"name": name, "state": "warn",
-                          "text": "Unstable: " + " and ".join(x for x in (f"lost the network {detaches}×" if detaches else "",
-                                                                     f"changed parent {changes}×" if changes else "") if x)
-                                  + " in the last day."})
-        elif tx > 200 and retry / tx > 0.3:
-            links.append({"name": name, "state": "warn",
-                          "text": f"Busy radio: {round(100 * retry / tx)} % of messages needed a retry."})
-        else:
-            role = net.get("role", "")
-            detail = (f"signal to its parent {rssi} dBm" if role == "child" and isinstance(rssi, int)
-                      else f"{net.get('neighbors', 0)} neighbours" if role in ("router", "leader") else "connected")
-            links.append({"name": name, "state": "ok", "text": f"{role.capitalize() or 'Connected'}, {detail}."})
-        # 2. The way out of the mesh: the border router
-        name = "Thread mesh ↔ border router"
-        routers = net.get("border_routers", 0)
-        if net.get("attached") is False:
-            links.append({"name": name, "state": "unknown", "text": "Not known while the device is off the network."})
-        elif not net.get("route") or not net.get("omr"):
-            links.append({"name": name, "state": "bad",
-                          "text": "No border router offers a way to your home network. Check your Apple TV, HomePod, Nest Hub or Home Assistant's border router."})
-        elif net.get("srp") not in (None, "Registered"):
-            links.append({"name": name, "state": "warn",
-                          "text": f"Not registered with the border router (SRP: {net.get('srp')}): Matter controllers may not find it."})
-        else:
-            links.append({"name": name, "state": "ok",
-                          "text": f"Way out through {routers} border router{'s' if routers != 1 else ''}"
-                                  + (" (no backup if it goes down)." if routers == 1 else ".")})
-    else:
-        rssi = net.get("rssi")
-        name = "Device ↔ Wi-Fi"
-        if not net.get("attached"):
-            links.append({"name": name, "state": "bad", "text": "Not connected to Wi-Fi."})
-        elif isinstance(rssi, int) and rssi < -80:
-            links.append({"name": name, "state": "bad" if rssi < -87 else "warn",
-                          "text": f"Weak Wi-Fi signal ({rssi} dBm): move it or the access point closer."})
-        elif detaches >= 3 or grown(ok, "disconnects") >= 3:
-            links.append({"name": name, "state": "warn",
-                          "text": f"Lost Wi-Fi {grown(ok, 'disconnects')}× in the last day."})
-        else:
-            links.append({"name": name, "state": "ok",
-                          "text": f"Signal {rssi} dBm." if isinstance(rssi, int) else "Connected."})
-    if rebooted:
-        links[0] = dict(links[0], note=f"Restarted {rebooted}× in the last day.")
-    controllers = controllers_link(ok)
-    if controllers:
-        links.append(controllers)
-    memory = memory_link(ok)
-    if memory:
-        links.append(memory)
-
-    # 3. From there to Matter Builder
-    rtts = sorted(s["rtt"] for s in ok if "rtt" in s)
-    median = rtts[len(rtts) // 2] if rtts else None
-    ratio = len(ok) / len(samples)
-    name = ("Border router" if thread else "Wi-Fi") + " ↔ Matter Builder"
-    text = f"Answered {len(ok)} of {len(samples)} checks in the last day" + (f", typically in {median} ms." if median else ".")
-    # The longest stretch without answers (not the one going on now: the summary says that)
-    gap, run = None, []
-    for sample in samples:
-        if not sample.get("ok"):
-            run.append(sample["t"])
-            continue
-        if len(run) >= 2 and (gap is None or sample["t"] - run[0] > gap[1]):
-            gap = (run[0], sample["t"] - run[0])
-        run = []
-    if gap:
-        text += f" Unreachable for {round(gap[1] / 60)} min from {clock_text(gap[0])}."
-    links.append({"name": name, "state": "bad" if ratio < 0.8 else "warn" if ratio < 0.95 or (median or 0) > 3000 else "ok",
-                  "text": text})
-
-    # The summary: where to look first
-    if not latest.get("ok"):
-        since = latest["t"]
-        for sample in reversed(samples):
-            if sample.get("ok"):
-                break
-            since = sample["t"]
-        summary = f"Not heard from since {clock_text(since)}."
-        if others_down and thread:
-            summary += " Your other Thread devices do not answer either: most likely the border router or the Thread network, not this device."
-        elif memory and memory["state"] == "bad":
-            summary += " The last time it answered it was almost out of memory: it may have stopped by itself. Power it off and on."
-        elif last_ok and all(link["state"] == "ok" for link in links[:-1]):
-            summary += (" The last time it answered, its network was fine: most likely it has no power"
-                        + (", or the border router is down." if thread else ", or Wi-Fi is down."))
-        state = "bad"
-    else:
-        worst = next((link for level in ("bad", "warn") for link in links if link["state"] == level), None)
-        summary = worst["text"] if worst else (
-            f"Fine now. It was unreachable for {round(gap[1] / 60)} min from {clock_text(gap[0])}." if gap else "All fine.")
-        state = worst["state"] if worst else "ok"
-    return {"summary": summary, "state": state, "links": links, "kind": "thread" if thread else "wifi"}
 
 
 def health_reply(proxy):
@@ -3065,7 +2846,9 @@ BRAND_ICON = "/matter-builder-app-icoon-transparant.svg"
 # current browser reads by its content
 PNG_ICONS = {"/favicon.ico": "favicon.png", "/apple-touch-icon.png": "apple-touch-icon.png",
              "/apple-touch-icon-precomposed.png": "apple-touch-icon.png"}
-PUBLIC_PATHS = {"/", "/index.html", "/esptool.js", "/yaml-editor.js", BRAND_ICON, *PNG_ICONS,
+WEB_ASSETS = {"/app.css", "/app.js", "/catalog.js", "/core.js", "/editor.js",
+              "/en.js", "/installer.js", "/nl.js", "/workflows.js"}
+PUBLIC_PATHS = WEB_ASSETS | {"/", "/index.html", "/esptool.js", "/yaml-editor.js", BRAND_ICON, *PNG_ICONS,
                 "/api/auth", "/api/auth/login", "/api/auth/setup"}
 
 
@@ -3225,6 +3008,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             return self.reply((HERE / "www" / "index.html").read_bytes(), ctype="text/html; charset=utf-8")
+        if path in WEB_ASSETS:
+            mime = "text/css" if path.endswith(".css") else "text/javascript"
+            return self.reply((HERE / "www" / path[1:]).read_bytes(), ctype=mime + "; charset=utf-8")
         if path == BRAND_ICON:
             return self.reply((HERE / "www" / BRAND_ICON[1:]).read_bytes(), ctype="image/svg+xml")
         if path in PNG_ICONS:
@@ -3244,6 +3030,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply({"ports": serial_ports()})
         if path == "/api/provision-info":
             return self.reply(provision_info())
+        if path == "/api/release-notes":
+            return self.reply(release_state.get("notes", {}))
         if path == "/api/state":
             with lock:
                 current = dict(job)
@@ -3261,6 +3049,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                "system": system_info(), "standalone": STANDALONE})
         if path == "/api/specs":
             return self.reply({"specs": list_specs(), "examples": examples()})
+        if re.fullmatch(r"/api/specs/[a-z0-9-]+/history", path):
+            try:
+                return self.reply(mb_storage.history(SPECS / (Path(path).parent.name + ".yaml")))
+            except FileNotFoundError:
+                return self.reply({"error": "Unknown recipe"}, 404)
         if path.startswith("/api/specs/"):
             spec_file = SPECS / (Path(path).name + ".yaml")
             if not spec_file.is_file():
@@ -3337,21 +3130,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply({"error": error}, 400)
             if data.get("check_only"):
                 return self.reply({"spec": spec})
-            SPECS.mkdir(parents=True, exist_ok=True)
             spec_file = SPECS / f"{spec['slug']}.yaml"
-            output = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=SPECS, delete=False)
-            staged = Path(output.name)
+            if "expected" in data and data.get("slug") != spec["slug"]:
+                return self.reply({"error": "Recipe name changed"}, 409)
             try:
-                with output:
-                    output.write(text)
-                if data.get("create_only"):
-                    os.link(staged, spec_file)
-                else:
-                    staged.replace(spec_file)
+                mb_storage.save_recipe(spec_file, text, data.get("create_only"), data.get("expected"))
             except FileExistsError:
-                return self.reply({"error": "A recipe with this name already exists in My recipes. Choose another name."}, 409)
-            finally:
-                staged.unlink(missing_ok=True)
+                message = ("Recipe changed. Reopen its history." if "expected" in data else
+                           "A recipe with this name already exists in My recipes. Choose another name.")
+                return self.reply({"error": message}, 409)
             return self.reply({"spec": spec})
         if path.startswith("/api/specs/") and path.endswith("/build"):
             spec_file = SPECS / (Path(path).parent.name + ".yaml")
@@ -3363,7 +3150,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply({"started": started})
         if path.startswith("/api/specs/") and path.endswith("/delete"):
             spec_file = SPECS / (Path(path).parent.name + ".yaml")
-            spec_file.unlink(missing_ok=True)
+            mb_storage.delete_recipe(spec_file)
             return self.reply({"ok": True})
         if path == "/api/bulk":
             lines = [str(line) for line in data.get("lines", []) if allowed(str(line))]
@@ -3460,17 +3247,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(found_source, 400)
             if found_source["fingerprint"] != data.get("fingerprint"):
                 return self.reply({"error": "the key changed since it was shown: check the source again"}, 409)
-            settings = load_settings()
-            settings["sources"] = [x for x in settings.get("sources", []) if x["repo"] != found_source["repo"]] + [
-                {"repo": found_source["repo"], "key": found_source["key"], "fingerprint": found_source["fingerprint"],
-                 "added": int(time.time())}]
-            save_settings(settings)
+            with mb_storage.edit_settings(SETTINGS) as settings:
+                settings["sources"] = [x for x in settings.get("sources", []) if x["repo"] != found_source["repo"]] + [
+                    {"repo": found_source["repo"], "key": found_source["key"], "fingerprint": found_source["fingerprint"],
+                     "added": int(time.time())}]
             check_releases()
             return self.reply({"ok": True})
         if path == "/api/sources/remove":
-            settings = load_settings()
-            settings["sources"] = [x for x in settings.get("sources", []) if x["repo"] != data.get("repo")]
-            save_settings(settings)
+            with mb_storage.edit_settings(SETTINGS) as settings:
+                settings["sources"] = [x for x in settings.get("sources", []) if x["repo"] != data.get("repo")]
             check_releases()
             return self.reply({"ok": True})
         if path == "/api/wifi-default":
@@ -3504,19 +3289,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                                for proxy in proxies]})
             return self.reply({"error": "Unknown Wi-Fi action."}, 400)
         if path == "/api/settings":
-            settings = load_settings()
-            if "editor_mode" in data:
-                if data["editor_mode"] not in ("visual", "yaml"):
-                    return self.reply({"error": "Choose Visual editor or YAML."}, 400)
-                settings["editor_mode"] = data["editor_mode"]
-            if "community_ok" in data:
-                settings["community_ok"] = bool(data["community_ok"])
-            if "dev_mode" in data:
-                settings["dev_mode"] = bool(data["dev_mode"])
-            if "night_hour" in data and isinstance(data["night_hour"], int) and 0 <= data["night_hour"] <= 23:
-                settings["night_hour"] = data["night_hour"]
-            save_settings(settings)
-            return self.reply(settings)
+            with mb_storage.edit_settings(SETTINGS) as settings:
+                if "editor_mode" in data:
+                    if data["editor_mode"] not in ("visual", "yaml"):
+                        return self.reply({"error": "Choose Visual editor or YAML."}, 400)
+                    settings["editor_mode"] = data["editor_mode"]
+                if "community_ok" in data:
+                    settings["community_ok"] = bool(data["community_ok"])
+                if "dev_mode" in data:
+                    settings["dev_mode"] = bool(data["dev_mode"])
+                if "night_hour" in data and isinstance(data["night_hour"], int) and 0 <= data["night_hour"] <= 23:
+                    settings["night_hour"] = data["night_hour"]
+            return self.reply(load_settings())
         if path == "/api/share/start":
             return self.reply(share_start(str(data.get("slug", "")), str(data.get("repo", ""))))
         if path == "/api/share/poll":
@@ -3586,7 +3370,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.reply({"error": "unknown firmware"}, 400)
                 if proxy.get("app") and not image.name.startswith(proxy["app"] + "-"):
                     return self.reply({"error": "firmware for another application"}, 400)
-                started = start_job("update", proxy["name"], lambda: update_proxy(proxy, image))
+                automatic = data.get("newer_only") is True
+                started = start_job("update", proxy["name"], lambda: update_proxy(proxy, image, automatic=automatic))
                 return self.reply({"started": started})
             if parts[3] == "add_to_ha":
                 if STANDALONE:

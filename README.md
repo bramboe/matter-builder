@@ -2,17 +2,29 @@
 
 <img src="ha-addon/matter_builder/www/matter-builder-app-icoon-transparant.svg" alt="Red and cyan Matter Builder logo" width="112">
 
-[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/bramboe?frequency=one-time) [![Sponsor bunq.me](https://img.shields.io/badge/Sponsor-bunq.me-2E9AD0)](https://bunq.me/bramboe)
+**Turn an ESP32 into a Matter device over Thread or Wi-Fi.** Install signed
+firmware and configure it in your browser without writing code. Use it with
+Home Assistant, Apple Home and Google Home at the same time. Local rules keep
+running when Home Assistant is offline.
 
-ESP32 devices as standard **Matter** devices, over Thread or Wi-Fi: they work
-in Home Assistant, Apple Home and Google Home at the same time, and keep
-working when Home Assistant is off.
+[![Get started](https://img.shields.io/badge/Get_started-006985?style=for-the-badge)](#from-a-new-esp32-to-a-working-device)
+[![Add repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbramboe%2Fmatter-builder)
 
-It grows with what you want to do: install ready-made firmware and set it up
-in your browser, pick a recipe or package from the catalog, or write a
-component of your own and build it in Home Assistant.
+[Run without Home Assistant](#without-home-assistant) · [Board compatibility](#supported-esp32s) · [Compare options](#choosing-a-tool) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md)
 
-![A device's own settings page: connections, rules and settings](docs/screenshots/device-page.png)
+### Try a lamp in three steps
+
+| 1. Install firmware | 2. Add the LED | 3. Check your device |
+|---|---|---|
+| ![USB wizard](docs/screenshots/install-wizard.png) | ![Connection editor](docs/screenshots/add-connection.png) | ![Linked devices](docs/screenshots/addon-devices.png) |
+| Connect an ESP32-C6 over USB and choose Wi-Fi or Thread. | Link it, choose an LED and select the connected GPIO. | Apply, test and keep the configuration. Pair with your Matter controller. |
+
+The screenshots use demo data. For a software-only trial, create a recipe in
+**Catalog**, change its pin, save again and open **Version history** from
+the recipe menu. [More about the editor](ha-addon/matter_builder/DOCS.md#editing-and-recovery).
+
+<details>
+<summary>Explore features and supported peripherals</summary>
 
 - **Ready-made, signed firmware.** Installed and set up from the browser, no
   toolchain involved. The standard firmware, the *generic device*, covers
@@ -54,6 +66,8 @@ component of your own and build it in Home Assistant.
 - **Safe adoption.** Linking a program needs the device's password and a
   press of its BOOT button. Firmware updates are only accepted when they are
   signed; new connections run on trial and are rolled back automatically.
+
+</details>
 
 ## From a new ESP32 to a working device
 
@@ -170,6 +184,15 @@ Updates go over Wi-Fi in a minute or two; a Thread device switches to Wi-Fi
 for that moment when it can reach it, otherwise the update goes over Thread
 (about half an hour, fine at night).
 
+### Choosing a tool
+
+| Starting point | Workflow to explore |
+|---|---|
+| A new ESP32 with native Matter | Matter Builder offers signed firmware, a visual editor and local rules. The C6 can use Thread or Wi-Fi. |
+| A YAML project using Home Assistant's native ESPHome integration | [ESPHome native API](https://esphome.io/components/api/) connects devices directly to Home Assistant. |
+| Devices already running Tasmota | [Tasmota Matter](https://tasmota.github.io/docs/Matter/) supports mapping local and remote endpoints into Matter. |
+| Custom firmware in C++ | [Espressif ESP-Matter](https://github.com/espressif/esp-matter) provides the SDK behind this project. |
+
 ### Why this way
 
 - **One device, every smart home.** Matter is a standard: the device works in
@@ -270,6 +293,10 @@ before it installs anything.
 | Generic 0.1.13, Octo bridge 1.0.23, add-on 0.29.0 | Groups (connections as one device; one device per bed) and network health; built for all four targets, the editor tested against mock devices; not yet on hardware |
 | Octo bridge 1.0.24, add-on 0.30.0 | On hardware: one device per bed in Home Assistant next to Apple Home, parts named by the add-on; groups on a classic ESP32; network health found a weak Thread link. The Bluetooth device editor is tested against mock devices only |
 | Catalog | Built nightly on GitHub Pages from repositories with the topic `matter-builder-package` |
+
+## Support the project
+
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/bramboe?frequency=one-time) [![Sponsor bunq.me](https://img.shields.io/badge/Sponsor-bunq.me-2E9AD0)](https://bunq.me/bramboe)
 
 ## License
 

@@ -16,6 +16,13 @@ jobs:
       - run: python3 test/addon/test_pending_recipe.py
       - run: python3 test/addon/test_provisioning.py
       - run: python3 test/addon/test_firmware_drivers.py
+      - run: python3 test/addon/test_workflow.py
+      - run: python3 test/addon/test_web.py
+      - run: node test/addon/test_locale.cjs
+      - run: |
+          for file in ha-addon/matter_builder/www/{app,catalog,core,editor,en,installer,nl,workflows}.js; do
+            node --check "$file"
+          done
 
 # The firmware needs esp-matter (several GB) and is built locally with
 # tools/release.sh.

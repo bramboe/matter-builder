@@ -61,6 +61,28 @@ ESP32 (Wi-Fi); see *Chips and networks*.
   package sources, developer mode. *Update all* (top bar) updates every device
   to the newest firmware of its own kind, one after the other.
 
+## Editing and recovery
+
+Choose **Settings → Language on this device** for Dutch (beta). The browser
+remembers the choice. Some help, device and error messages remain in English.
+
+1. In the visual editor open **Choose pins**. Pick a connection and its pin
+   role, then select an available GPIO. Numbers identify logical GPIOs.
+   Check the silkscreen for the physical position on your board.
+2. On a linked device, **Live test** polls the running configuration every
+   two seconds while visible. Output buttons immediately control real hardware.
+   Save and apply a changed pin before testing it.
+3. Choose **Save as recipe** to keep a snapshot. In **Catalog → My recipes**,
+   open **⋮ → Version history**. Compare YAML and restore a version. This
+   updates the saved recipe only. Install it separately to change a device.
+   The server keeps 20 previous versions per recipe. Deleting a recipe also
+   removes its history. Renaming to a different slug starts a separate history.
+4. To clone a working device, choose **Copy to a new board** and give the copy
+   a unique name. To replace a failed board, open **⋮ → Replace board** on a
+   previously saved recipe. Check the wiring and use the USB installer.
+   Pair again and check automations before removing the old device. A recipe
+   does not transfer Matter identity, controller membership or network credentials.
+
 ## Ready-made firmware
 
 Released firmware comes from the project's GitHub releases (option
@@ -467,6 +489,13 @@ Nothing personal is built into the firmware: Wi-Fi, Thread network and the
 password are set on the device's own page.
 
 ## Updating a device
+
+The confirmation shows the publisher's release notes when available. They
+describe a release as a whole. Automatic and bulk updates check the application
+and running version again before upload. An unknown version prevents that update.
+Choosing a specific firmware file manually still allows a reinstall or downgrade.
+The task bar counts updated, failed and skipped devices. A failure stops
+**Update all**. Night updates continue and report the failure at the end.
 
 **A Wi-Fi device** (classic ESP32, or a C6 on Wi-Fi) is updated straight
 over its own network: a few seconds of upload, then a restart.

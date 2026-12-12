@@ -228,6 +228,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v4
         with:
@@ -248,6 +250,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           notes="Signed firmware for the ESP32-C6 (Thread or Wi-Fi) and the classic ESP32 (Wi-Fi), and untested builds for the ESP32-S3, C3 and C5 (Wi-Fi)"
+          previous=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^ 2>/dev/null || true)
+          if [ -n "$previous" ]; then
+            changes=$(git log --no-merges --format='- %s' "$previous..HEAD" -- firmware components)
+            if [ -n "$changes" ]; then
+              notes=$(printf '%s\n\nFirmware changes since %s\n%s' "$notes" "$previous" "$changes")
+            fi
+          fi
           files="firmware/*.bin firmware/factory/*.bin firmware/manifest.json firmware/manifest.json.sig"
           # The tag may come with a release made on GitHub's page (that is how a
           # tag is made in the browser): then the files go into that one

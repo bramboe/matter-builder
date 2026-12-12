@@ -12,7 +12,9 @@ std::mutex mutex;
 bool matches() {
     return io::slot(0).type == io::type_named("senseair_s8") && io::slot(1).type == io::type_named("pms5003") &&
            io::slot(2).type == io::Type::sht4x && io::slot(3).type == io::type_named("led_strip") &&
-           io::slot(4).type == io::type_named("hw_watchdog") && io::slot(4).pin == 2;
+           io::slot(4).type == io::type_named("hw_watchdog") && io::slot(4).pin == 2 &&
+           io::slot(0).pin == 1 && io::slot(0).pin2 == 0 && io::slot(1).pin == 21 && io::slot(1).pin2 == 20 &&
+           io::slot(2).pin == 7 && io::slot(2).pin2 == 6 && io::slot(3).pin == 10;
 }
 }
 Settings get() {

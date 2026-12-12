@@ -29,6 +29,7 @@ test/host/run.sh
 python3 tools/validate.py
 for file in test/addon/test_*.py; do python3 "$file"; done
 node test/addon/test_locale.cjs
+node test/addon/test_workflows.cjs
 for file in ha-addon/matter_builder/www/{app,catalog,core,editor,en,installer,nl,workflows}.js; do node --check "$file"; done
 ```
 

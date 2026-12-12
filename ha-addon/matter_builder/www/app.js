@@ -1105,7 +1105,7 @@ function renderDevicePanel() {
   loading.textContent = t(deviceBusy ? 'checking' : 'configUnavailable');
   $('#noIo').hidden = !(managed && !managed.io && (managed.settings || r));
   if (managed && managed.io) {
-    const live = s && s.io ? s.io.slots : null;
+    const live = s?.ok && !s.stale && s.io ? s.io.slots : null;
     const irLast = s && s.io ? s.io.ir_last : undefined;
     if (JSON.stringify([live, irLast]) !== devEditor.liveKey) {
       devEditor.liveKey = JSON.stringify([live, irLast]);

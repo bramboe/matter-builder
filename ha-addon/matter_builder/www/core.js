@@ -186,7 +186,7 @@ $('#authForm').onsubmit = async e => {
   } finally { $('#authBtn').disabled = false; }
 };
 function standaloneSetup() {
-  Object.assign(TEXT, STANDALONE_TEXT);
+  Object.assign(TEXT, language === 'nl' ? STANDALONE_NL : STANDALONE_TEXT);
   applyTexts();
   $('#accountSection').hidden = false;
 }

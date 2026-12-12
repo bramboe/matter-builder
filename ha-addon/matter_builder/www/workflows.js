@@ -42,12 +42,18 @@ async function replacement(slug) {
 
 // Treat descriptions from GitHub as plain text, separate from signed firmware.
 async function releaseChanges(files) {
-  const sources = [...new Set(files.map(file => state.releases.find(r => r.file === file)?.source).filter(Boolean))];
-  if (!sources.length) return t('localBuild');
-  try {
-    const notes = await api('api/release-notes');
-    return sources.map(repo => `${repo}\n${notes[repo] || t('noNotes')}`).join('\n\n');
-  } catch { return t('noNotes'); }
+  const builds = new Set((state.builds || []).map(build => build.file));
+  const sources = new Set(), descriptions = [];
+  for (const file of new Set(files)) {
+    const source = state.releases.find(r => r.file === file)?.source;
+    if (builds.has(file) || !source) descriptions.push(`${file} · ${t('localBuild')}`);
+    else sources.add(source);
+  }
+  if (sources.size) {
+    const notes = await api('api/release-notes').catch(() => ({}));
+    for (const repo of sources) descriptions.push(`${repo}\n${notes[repo] || t('noNotes')}`);
+  }
+  return descriptions.join('\n\n') || t('noNotes');
 }
 
 // Poll only the active device and wait for each response before polling again.
@@ -69,13 +75,14 @@ function startLive(id) {
       try {
         const status = await api(`api/proxy/${id}/status`);
         if (session !== liveSession || openId !== id) return;
-        if (!status.ok || !status.io) throw new Error(status.error || t('notReachable'));
+        if (!status.ok || status.stale || !status.io) throw new Error(status.error || t('notReachable'));
         statuses[id] = status;
         renderDevicePanel();
         $('#liveStatus').textContent = new Date().toLocaleTimeString();
       } catch (e) {
         if (session !== liveSession) return;
         stopLive();
+        devEditor.liveKey = null;
         devEditor.setLive(null, null);
         $('#liveStatus').textContent = e.message;
         return;

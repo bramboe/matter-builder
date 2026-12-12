@@ -1008,6 +1008,7 @@ async function loadSpecsNow() {
   const gen = specsGen;
   const r = await api('api/specs');
   if (gen !== specsGen) return loadSpecsNow();
+  if (r.error) { toast(r.error); return; }
   specs = r.specs;
   if (!$('#specExample').options.length) {
     exampleTexts = r.examples;

@@ -1879,7 +1879,12 @@ def check_spec(text):
 def list_specs():
     out = []
     for path in sorted(SPECS.glob("*.yaml")):
-        spec, error = check_spec(path.read_text())
+        try:
+            text = path.read_text()
+        except FileNotFoundError:
+            # Another tab may delete a recipe while the earlier files are validated.
+            continue
+        spec, error = check_spec(text)
         project = spec["slug"].replace("-", "_") if spec else None
         firmware = sorted((p.name for p in FIRMWARE.glob(f"{project}-*.bin")), key=version_key) if project else []
         factory = [f.name for f in FACTORY.glob(f"{project}-*-factory.bin")] if project else []
@@ -3056,9 +3061,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply({"error": "Unknown recipe"}, 404)
         if path.startswith("/api/specs/"):
             spec_file = SPECS / (Path(path).name + ".yaml")
-            if not spec_file.is_file():
+            try:
+                return self.reply({"text": spec_file.read_text()})
+            except FileNotFoundError:
                 return self.reply({"error": "unknown spec"}, 404)
-            return self.reply({"text": spec_file.read_text()})
         if path.startswith("/api/download/"):
             name = Path(path).name
             file = FACTORY / name if name.endswith("-factory.bin") else FIRMWARE / name

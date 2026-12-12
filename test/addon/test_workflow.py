@@ -103,6 +103,19 @@ class Storage(unittest.TestCase):
             self.fail()
         self.assertEqual(self.path.read_text(), "invalid")
 
+    def test_deleted_during_listing(self):
+        folder = self.path.parent
+        self.path.write_text("invalid")
+        other = folder / "second.yaml"
+        other.write_text("invalid")
+
+        def validate(text):
+            storage.delete_recipe(other)
+            return None, "invalid recipe"
+
+        with patch.object(server, "SPECS", folder), patch.object(server, "check_spec", validate):
+            self.assertEqual([item["slug"] for item in server.list_specs()], ["lamp"])
+
     def test_history(self):
         for i in range(25):
             storage.save_recipe(self.path, str(i))

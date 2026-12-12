@@ -1,3 +1,4 @@
+#include "air_profile.h"
 // An OLED display on I2C (SH1106 or SSD1306, 128 x 64) that shows the
 // readings of the other connections (registered like a component's):
 //
@@ -81,6 +82,7 @@ struct Screen {
     int64_t next = 0;
     uint16_t shows = 0;  // setting 2
     unsigned page = 0;   // the page shown, when there are more
+    bool night = false;
     bool off = true;  // until Matter (or the power-on setting) switches it on
     uint8_t buffer[PAGES][WIDTH];
 };
@@ -276,7 +278,8 @@ bool setup_oled(int, const io::Slot& s) {
 void output_oled(int, const io::Slot&, bool on, uint8_t level) {
     if (screen == nullptr || screen->device == nullptr) return;
     screen->off = !on;
-    const uint8_t cmd[] = {0x81, level, static_cast<uint8_t>(on ? 0xAF : 0xAE)};
+    screen->night = air_profile::night(air_profile::get());
+    const uint8_t cmd[] = {0x81, level, static_cast<uint8_t>(on && !screen->night ? 0xAF : 0xAE)};
     commands(cmd, sizeof(cmd));
     if (on) screen->next = 0;  // draw now
 }
@@ -284,6 +287,13 @@ void output_oled(int, const io::Slot&, bool on, uint8_t level) {
 void poll_oled(int, const io::Slot&, int64_t now) {
     if (screen == nullptr || screen->device == nullptr || screen->off || now < screen->next) return;
     screen->next = now + 5 * SECOND;
+    const bool dark = air_profile::night(air_profile::get());
+    if (screen->night != dark) {
+        const uint8_t cmd = dark ? 0xAE : 0xAF;
+        if (!commands(&cmd, 1)) return;
+        screen->night = dark;
+    }
+    if (dark) return;
     draw();
     send();
 }

@@ -1,3 +1,4 @@
+#include "air_profile.h"
 // Addressable LED strips as Matter colour lights.
 //
 // One data pin per strip, driven by the RMT peripheral: WS2812B, WS2811 and
@@ -59,6 +60,8 @@ struct Strip {
     float target[4] = {};
     int64_t fade_start = 0;
     bool dirty = false;
+    int indicator = -1;  // -1 manual, 0 dark, 1 green, 2 red
+    int limit = 100;
 };
 
 Strip strips[SLOTS];
@@ -132,7 +135,10 @@ void retarget(Strip& s) {
     const float brightness = s.on ? std::max<uint8_t>(1, gamma_table[s.level * 255 / 254]) / 255.0f : 0.0f;
     for (int k = 0; k < 4; ++k) {
         s.from[k] = s.shown[k];
-        s.target[k] = s.color[k] * brightness;
+        const int channel = s.indicator == 1 ? 1 : 0;
+        const float color = s.indicator < 0 ? s.color[k] :
+                            (s.indicator && k == channel ? 255.0f * s.limit / 100 : 0);
+        s.target[k] = color * brightness;
     }
     s.fade_start = esp_timer_get_time();
     s.dirty = true;
@@ -247,6 +253,25 @@ bool setup(int slot, const io::Slot& s, bool rgbw) {
 bool setup_rgb(int slot, const io::Slot& s) { return setup(slot, s, false); }
 bool setup_rgbw(int slot, const io::Slot& s) { return setup(slot, s, true); }
 
+void poll_indicator(int slot, const io::Slot&, int64_t now) {
+    static int64_t next = 0;
+    if (slot != 3 || now < next || !strips[slot].used) return;
+    next = now + 1000000;
+    const auto settings = air_profile::get();
+    int mode = -1;
+    if (settings.indicator) {
+        const auto value = io::measurement(settings.indicator - 1, 0);
+        mode = value < 0 || air_profile::night(settings) ? 0 : value >= settings.threshold ? 2 : 1;
+    }
+    std::lock_guard<std::mutex> guard(lock);
+    Strip& strip = strips[slot];
+    if (mode == strip.indicator && strip.limit == settings.brightness) return;
+    strip.indicator = mode;
+    strip.limit = settings.brightness;
+    retarget(strip);
+    wake();
+}
+
 void output(int slot, const io::Slot&, bool on, uint8_t level) {
     if (slot < 0 || slot >= SLOTS || !strips[slot].used) return;
     {
@@ -279,6 +304,7 @@ void register_types() {
     d.pins = 1;
     d.number_label = "LEDs";
     d.setup = setup_rgb;
+    d.poll = poll_indicator;
     d.output = output;
     d.color = color;
     io::register_driver(d);

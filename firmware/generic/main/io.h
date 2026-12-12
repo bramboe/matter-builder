@@ -73,6 +73,8 @@ const Slot& slot(int index);
 
 // Last known state of an input (contact closed, motion seen) and of a sensor
 bool input_active(int index);
+void invalidate_climate(int slot);
+void report_particles(int slot, long raw, bool corrected, long count);
 bool climate(int index, int16_t& centi_celsius, uint16_t& centi_percent);
 
 // Outputs: on/off, and the level (1-254) of an LED; "on" of an IR code sends it

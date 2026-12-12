@@ -7,6 +7,7 @@
 #include <app/InteractionModelEngine.h>
 #include <app/server/Server.h>
 #include <platform/CHIPDeviceLayer.h>
+#include "boot_guard.h"
 
 #include "commands.h"
 #include "config_mode.h"
@@ -101,6 +102,7 @@ bool led_level(int64_t ms) {
 }
 
 void poll_matter(intptr_t) {
+    if (net::up()) boot_guard::heartbeat();
     fabric_health::poll();  // controllers that went away (once a minute)
     const int64_t now = esp_timer_get_time();
     auto* engine = chip::app::InteractionModelEngine::GetInstance();
@@ -147,7 +149,10 @@ void tick(void*) {
         xTaskGetHandle(CHIP_DEVICE_CONFIG_CHIP_TASK_NAME) != nullptr) {
         (void) chip::DeviceLayer::PlatformMgr().ScheduleWork(poll_matter, 0);
     }
-    if (ticks % 10 == 0) update_state();
+    if (ticks % 10 == 0) {
+        update_state();
+        if (in_setup.load()) boot_guard::heartbeat();  // no Matter task in setup mode
+    }
     if (pin >= 0) {
         gpio_set_level(static_cast<gpio_num_t>(pin), led_level(esp_timer_get_time() / 1000) != inverted);
     }

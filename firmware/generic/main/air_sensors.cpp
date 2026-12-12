@@ -138,7 +138,7 @@ void poll_s8(int slot, const io::Slot&, int64_t now) {
     if (st.sent) return;
     const int ppm = air_parse::s8_ppm(answer, got);
     if (ppm < 0) {
-        if (++st.failures == 3) io::report_measurement(slot, 0, -1);
+        if (st.failures < 3 && ++st.failures == 3) io::report_measurement(slot, 0, -1);
         return;
     }
     st.failures = 0;
@@ -238,9 +238,12 @@ void poll_pms(int slot, const io::Slot& s, int64_t now) {
     long pm25 = (st.pm25_sum + st.samples / 2) / st.samples;  // µg/m³
     // Setting 1: the EPA correction, with another connection's humidity
     long rh, t;
-    if (io::number_of(s) == 1 && compensation(slot, rh, t)) {
+    const long raw = pm25;
+    const bool corrected = io::number_of(s) == 1 && compensation(slot, rh, t);
+    if (corrected) {
         pm25 = air_parse::pm25_epa2021(static_cast<float>(st.cf1_sum) / st.samples, rh / 100.0f);
     }
+    io::report_particles(slot, raw, corrected, st.count03);
     io::report_measurement(slot, 0, pm25);
     io::report_measurement(slot, 1, (st.pm10_sum + st.samples / 2) / st.samples);
     io::report_measurement(slot, 2, (st.pm1_sum + st.samples / 2) / st.samples);
@@ -289,6 +292,7 @@ struct Sgp {
     GasIndexAlgorithmParams voc, nox;
     int64_t next = 0, report = 0, conditioning_until = 0;
     bool asked = false;
+    bool conditioning = false;
     uint8_t failures = 0;
     int32_t voc_index = 0, nox_index = 0;
 };
@@ -327,7 +331,18 @@ void poll_sgp41(int slot, const io::Slot&, int64_t now) {
     if (sgp[slot] == nullptr) return;
     Sgp& g = *sgp[slot];
     if (g.device == nullptr || now < g.next) return;
-    const bool conditioning = now < g.conditioning_until;
+    auto missed = [&]() {
+        if (++g.failures < 5) return;
+        g.failures = 0;
+        io::report_measurement(slot, 0, -1);
+        io::report_measurement(slot, 1, -1);
+        GasIndexAlgorithm_init(&g.voc, GasIndexAlgorithm_ALGORITHM_TYPE_VOC);
+        GasIndexAlgorithm_init(&g.nox, GasIndexAlgorithm_ALGORITHM_TYPE_NOX);
+        g.conditioning_until = now + 11 * SECOND;
+        g.report = now + 10 * SECOND;
+    };
+    if (!g.asked) g.conditioning = now < g.conditioning_until;
+    const bool conditioning = g.conditioning;
     if (!g.asked) {
         long rh, t;
         compensation(slot, rh, t);
@@ -335,7 +350,7 @@ void poll_sgp41(int slot, const io::Slot&, int64_t now) {
         air_parse::sgp41_command(conditioning ? 0x2612 : 0x2619, rh, t, command);
         g.asked = i2c_master_transmit(g.device, command, sizeof(command), 50) == ESP_OK;
         g.next = now + 50 * MS;
-        if (!g.asked) g.next = now + SECOND;
+        if (!g.asked) { g.next = now + SECOND; missed(); }
         return;
     }
     g.asked = false;
@@ -344,10 +359,7 @@ void poll_sgp41(int slot, const io::Slot&, int64_t now) {
     uint16_t words[2] = {};
     const int count = conditioning ? 1 : 2;
     if (i2c_master_receive(g.device, data, 3 * count, 50) != ESP_OK || !air_parse::sensirion_words(data, count, words)) {
-        if (++g.failures == 5) {
-            io::report_measurement(slot, 0, -1);
-            io::report_measurement(slot, 1, -1);
-        }
+        missed();
         return;
     }
     g.failures = 0;

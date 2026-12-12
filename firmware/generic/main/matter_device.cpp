@@ -354,13 +354,14 @@ void on_output(int index, bool on) {
 void update_climate(int i) {
     int16_t centi_celsius = 0;
     uint16_t centi_percent = 0;
-    if (endpoint_of[i] == 0 || !io::climate(i, centi_celsius, centi_percent)) return;
+    if (endpoint_of[i] == 0) return;
+    const bool valid = io::climate(i, centi_celsius, centi_percent);
     if (auto* t = cluster_on<TemperatureMeasurementCluster>(endpoint_of[i], TemperatureMeasurement::Id)) {
-        (void) t->SetMeasuredValue(chip::app::DataModel::MakeNullable(centi_celsius));
+        (void) t->SetMeasuredValue(valid ? chip::app::DataModel::MakeNullable(centi_celsius) : chip::app::DataModel::Nullable<int16_t>());
     }
     if (auto* h = RelativeHumidityMeasurement::FindClusterOnEndpoint(endpoint_of[i])) {
         // A BMP280 has no humidity: it stays unknown
-        if (centi_percent <= 10000) (void) h->SetMeasuredValue(chip::app::DataModel::MakeNullable(centi_percent));
+        (void) h->SetMeasuredValue(valid && centi_percent <= 10000 ? chip::app::DataModel::MakeNullable(centi_percent) : chip::app::DataModel::Nullable<uint16_t>());
     }
 }
 
@@ -467,14 +468,7 @@ void update_measurement(int slot, unsigned channel) {
         attribute::update(ep, CLUSTERS[channel], pm25::Attributes::MeasuredValue::Id, &attribute);
         if (channel == 0) set_air_quality(ep, air_parse::pm25_level(value));
     } else if (io::matter_of(slot) == static_cast<int>(io::Matter::voc)) {
-        // The VOC index as the TVOC value (Matter has no unit for an index);
-        // the air quality from the worse of the VOC and NOx index
-        if (channel == 0) {
-            nullable<float> index;
-            if (value > 0) index = static_cast<float>(value);
-            auto attribute = esp_matter_nullable_float(index);
-            attribute::update(ep, tvoc::Id, tvoc::Attributes::MeasuredValue::Id, &attribute);
-        }
+        // Keep the legacy TVOC cluster nullable for existing fabrics. Indices have no ppb unit.
         set_air_quality(ep, std::max(air_parse::voc_level(io::measurement(slot, 0)),
                                      air_parse::nox_level(io::measurement(slot, 1))));
     } else if (io::matter_of(slot) == static_cast<int>(io::Matter::light) && channel == 0) {
@@ -1037,7 +1031,7 @@ void add_particulate_sensor(endpoint_t* ep) {
     }
 }
 
-// VOC and NOx: an Air Quality Sensor with the TVOC cluster (the VOC index)
+// VOC and NOx: an Air Quality Sensor with the legacy TVOC cluster left null
 void add_voc_sensor(endpoint_t* ep) {
     add_air_quality_sensor(ep);
     namespace c = cluster::total_volatile_organic_compounds_concentration_measurement;

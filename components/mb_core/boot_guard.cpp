@@ -2,6 +2,7 @@
 
 #include <cinttypes>
 #include <cstdio>
+#include <atomic>
 #include <cstring>
 
 #include "esp_app_desc.h"
@@ -26,7 +27,7 @@ constexpr uint64_t NETWORK_DEADLINE_US = 10ULL * 60 * 1000000;
 RTC_NOINIT_ATTR uint32_t rtc_magic;
 RTC_NOINIT_ATTR uint32_t rtc_quick_boots;
 
-bool confirmed = false;
+std::atomic<bool> confirmed{false}, reachable{false}, stable_uptime{false};
 esp_timer_handle_t stable_timer = nullptr;
 esp_timer_handle_t deadline_timer = nullptr;
 
@@ -48,14 +49,14 @@ bool load_confirmed() {
     return match;
 }
 
-void store_confirmed() {
+bool store_confirmed() {
     nvs_handle_t nvs;
     if (nvs_open("octo", NVS_READWRITE, &nvs) != ESP_OK) {
-        return;
+        return false;
     }
-    nvs_set_str(nvs, "confirmed", image_id().c_str());
-    nvs_commit(nvs);
+    const bool saved = nvs_set_str(nvs, "confirmed", image_id().c_str()) == ESP_OK && nvs_commit(nvs) == ESP_OK;
     nvs_close(nvs);
+    return saved;
 }
 
 void revert(const char* why) {
@@ -68,11 +69,11 @@ void revert(const char* why) {
     ESP_LOGE(TAG, "Cannot revert: %s", info.c_str());
 }
 
-void on_stable(void*) { rtc_quick_boots = 0; }
+void on_stable(void*) { rtc_quick_boots = 0; stable_uptime = true; }
 
 void on_deadline(void*) {
     if (!confirmed) {
-        revert("no network 10 minutes after boot");
+        revert("startup checks incomplete after 10 minutes");
     }
 }
 
@@ -125,13 +126,15 @@ void early() {
 }
 
 void network_ok() {
-    // Also tells a bootloader with rollback support that this image is good
+    reachable = true;
+    if (confirmed) esp_ota_mark_app_valid_cancel_rollback();
+}
+
+void heartbeat() {
+    if (confirmed || !reachable || !stable_uptime || esp_get_free_heap_size() < 4096) return;
+    if (!store_confirmed()) return;
     esp_ota_mark_app_valid_cancel_rollback();
-    if (confirmed) {
-        return;
-    }
     confirmed = true;
-    store_confirmed();
     if (deadline_timer != nullptr) {
         esp_timer_stop(deadline_timer);
     }
@@ -168,7 +171,7 @@ std::string describe() {
     std::string out;
     out += "running: " + describe_partition(esp_ota_get_running_partition()) + "\n";
     out += "other:   " + describe_partition(esp_ota_get_next_update_partition(nullptr)) + "\n";
-    out += std::string("confirmed: ") + (confirmed ? "yes" : "no (reverts if not online within 10 min)") + "\n";
+    out += std::string("confirmed: ") + (confirmed ? "yes" : "no (startup checks pending, 10 min deadline)") + "\n";
     out += "reset reason: " + std::to_string(static_cast<int>(esp_reset_reason())) + "\n";
     return out;
 }

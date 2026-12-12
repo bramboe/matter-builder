@@ -1361,13 +1361,16 @@ std::string state_json() {
         appendf(out,
                 "%s{\"index\":%d,\"configured\":%s,\"name\":%s,\"mac\":\"%s\",\"state\":\"%s\",\"rssi\":%d,"
                 "\"head_travel\":%.1f,\"legs_travel\":%.1f,\"calibrating\":%s,\"calibrate_elapsed\":%.1f,"
-                "\"drops\":%" PRIu32 ",\"verified\":%s,\"pin_rejects\":%" PRIu32 "}",
+                "\"drops\":%" PRIu32 ",\"verified\":%s,\"pin_rejects\":%" PRIu32
+                ",\"link_s\":%" PRId64 ",\"ack_s\":%" PRId64 ",\"last_reason\":%d}",
                 i ? "," : "", i, bed.configured ? "true" : "false", json_string(bed.name).c_str(),
                 bed.configured ? mac_string(bed.mac).c_str() : "", state_name(bed.state), bed.rssi,
                 bed.head_travel_ds / 10.0, bed.feet_travel_ds / 10.0,
                 !bed.calibrating ? "null" : bed.calibrate_part == Part::Head ? "\"head\"" : "\"legs\"",
                 bed.calibrating ? (now - bed.calibrate_started_us) / 1000000.0 : 0.0, bed.disconnects,
-                bed.verified ? "true" : "false", bed.pin_rejects);
+                bed.verified ? "true" : "false", bed.pin_rejects,
+                bed.state == State::Ready ? (now - bed.connected_since_us) / 1000000 : 0,
+                bed.last_ack_us ? (now - bed.last_ack_us) / 1000000 : -1, static_cast<int>(bed.last_disconnect_reason));
     }
     out += "],\"scan\":[";
     for (int i = 0; i < scan_cache_used; ++i) {

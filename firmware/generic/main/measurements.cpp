@@ -77,6 +77,7 @@ void poll_scd(int slot, const io::Slot&, int64_t now) {
             if (++s.failures >= 3) {
                 s.step = ScdStep::stop;
                 s.failures = 0;
+                io::invalidate_climate(slot);
                 io::report_measurement(slot, 0, -1);
             }
             s.next = now + SECOND;
@@ -92,6 +93,7 @@ void poll_scd(int slot, const io::Slot&, int64_t now) {
                 if (++s.failures >= 3) {
                     s.step = ScdStep::stop;
                     s.failures = 0;
+                    io::invalidate_climate(slot);
                     io::report_measurement(slot, 0, -1);
                 }
                 break;
@@ -103,7 +105,7 @@ void poll_scd(int slot, const io::Slot&, int64_t now) {
             if (ppm != 0) {
                 const auto centi_celsius = -4500 + static_cast<int32_t>(17500 * temperature / 65535);
                 io::report_climate(slot, centi_celsius, 10000 * humidity / 65535);
-            }
+            } else io::invalidate_climate(slot);
             io::report_measurement(slot, 0, ppm == 0 ? -1 : ppm);
             break;
         }

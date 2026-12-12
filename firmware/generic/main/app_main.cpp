@@ -1,3 +1,4 @@
+#include "air_profile.h"
 // Matter Builder generic firmware: what is connected (relay, LED, button,
 // contact, motion sensor, SHT4x) is set on the settings page, not built in.
 
@@ -284,6 +285,7 @@ extern "C" void app_main() {
                 rules::command);
     add_command("bledev", "bledev [json|target|service|characteristic|cmd|send|...]  a Bluetooth device to send commands to\n",
                 ble_device::command);
+    add_command("air", "air [settings]   AirGradient ONE profile\n", air_profile::command);
     add_command("co2", "co2 calibrate|abc [hours]                SenseAir S8: calibrate to 400 ppm, automatic baseline\n",
                 air_sensors::command);
     add_command("time", "time [set <unix>|zone <POSIX TZ>]       the device's clock, for time rules\n",

@@ -18,3 +18,6 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
     test_air_parse.cpp \
     -o build/test_air_parse
 ./build/test_air_parse
+${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+    -I ../../firmware/generic/main test_air_profile.cpp -o build/test_air_profile
+./build/test_air_profile

@@ -1,3 +1,4 @@
+#include "air_profile.h"
 #include "io.h"
 #include "sdkconfig.h"
 #include "device_status.h"
@@ -90,6 +91,10 @@ struct Live {
     bool long_sent = false;
     int64_t measurement[3] = {-1, -1, -1};  // PM: PM2.5, PM10, PM1.0
     bool have_climate = false;
+    int64_t last_sample = 0;
+    bool failed = false;
+    long pm_raw = -1, pm_count = -1;
+    bool corrected = false;
     int16_t centi_celsius = 0;
     uint16_t centi_percent = 0;
     int64_t next_climate = 0;
@@ -435,16 +440,29 @@ bool input_level_active(const Slot& s) {
 }
 
 // High-precision measurement: 10 ms, then temperature and humidity with CRCs
+void expire_climate(int i) {
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        live[i].failed = true;
+        if (!live[i].have_climate) return;
+        live[i].have_climate = false;
+    }
+    if (listener.climate) listener.climate(i, 0, 0);  // re-read validity on the Matter task
+}
+
 void read_sht4x(int i) {
     Live& l = live[i];
+    if (!l.sensor) l.sensor = measurements::i2c_device(running[i].pin, running[i].pin2, SHT4X_ADDRESS);
     const uint8_t command = 0xFD;
     uint8_t data[6] = {};
     if (l.sensor == nullptr || i2c_master_transmit(l.sensor, &command, 1, 100) != ESP_OK) {
+        expire_climate(i);
         return;
     }
     vTaskDelay(pdMS_TO_TICKS(10));
     if (i2c_master_receive(l.sensor, data, sizeof(data), 100) != ESP_OK || measurements::sensirion_crc(data) != data[2] ||
         measurements::sensirion_crc(data + 3) != data[5]) {
+        expire_climate(i);
         return;
     }
     const uint32_t t = (data[0] << 8) | data[1];
@@ -452,13 +470,10 @@ void read_sht4x(int i) {
     const int32_t centi_celsius = -4500 + static_cast<int32_t>((17500 * t) / 65535);
     int32_t centi_percent = -600 + static_cast<int32_t>((12500 * h) / 65535);
     centi_percent = centi_percent < 0 ? 0 : centi_percent > 10000 ? 10000 : centi_percent;
-    {
-        std::lock_guard<std::mutex> guard(lock);
-        l.have_climate = true;
-        l.centi_celsius = static_cast<int16_t>(centi_celsius);
-        l.centi_percent = static_cast<uint16_t>(centi_percent);
-    }
-    emit_climate(i, l.centi_celsius, l.centi_percent);
+    const auto settings = i == 2 ? air_profile::get() : air_profile::Settings{};
+    centi_percent += settings.humidity * 10;
+    report_climate(i, centi_celsius + settings.temperature * 10,
+                   centi_percent < 0 ? 0 : centi_percent > 10000 ? 10000 : centi_percent);
 }
 
 void button_step(int i, bool active, int64_t now) {
@@ -560,7 +575,10 @@ std::string slot_json(const Slot& s, int i, bool with_state) {
         out += ",\"controls\":" + (target >= 0 ? std::to_string(target) : std::string("null"));
     }
     if (with_state) {
+        std::lock_guard<std::mutex> guard(lock);
         const Live& l = live[i];
+        if (l.last_sample) out += ",\"age_s\":" + std::to_string((esp_timer_get_time() - l.last_sample) / 1000000);
+        if (l.failed) out += ",\"sensor_state\":\"error\"";
         out += ",\"on\":" + std::string(l.on ? "true" : "false") + ",\"level\":" + std::to_string(l.level) +
                ",\"active\":" + (l.active ? "true" : "false");
         if (l.have_climate) {
@@ -568,13 +586,17 @@ std::string slot_json(const Slot& s, int i, bool with_state) {
                    ",\"humidity\":" + std::to_string(l.centi_percent / 100.0);
         }
         if (const Driver* d = driver_of(s.type); d != nullptr) {
-            std::lock_guard<std::mutex> guard(lock);
             if (d->matter == Matter::air_quality && l.measurement[0] >= 0) {
                 out += ",\"co2_ppm\":" + std::to_string(l.measurement[0]);
             } else if (d->matter == Matter::voc) {
-                if (l.measurement[0] >= 0) out += ",\"voc\":" + std::to_string(l.measurement[0]);
-                if (l.measurement[1] >= 0) out += ",\"nox\":" + std::to_string(l.measurement[1]);
+                if (!l.failed && l.measurement[0] <= 0) out += ",\"sensor_state\":\"learning\"";
+                if (l.measurement[0] > 0) out += ",\"voc\":" + std::to_string(l.measurement[0]);
+                if (l.measurement[1] > 0) out += ",\"nox\":" + std::to_string(l.measurement[1]);
             } else if (d->matter == Matter::particulate) {
+                if (l.measurement[0] >= 0 && l.pm_raw >= 0) {
+                    out += ",\"pm25_raw\":" + std::to_string(l.pm_raw) + ",\"pm03_count\":" + std::to_string(l.pm_count);
+                    out += l.corrected ? ",\"corrected\":true" : ",\"corrected\":false";
+                }
                 if (l.measurement[0] >= 0) out += ",\"pm25\":" + std::to_string(l.measurement[0]);
                 if (l.measurement[1] >= 0) out += ",\"pm10\":" + std::to_string(l.measurement[1]);
                 if (l.measurement[2] >= 0) out += ",\"pm1\":" + std::to_string(l.measurement[2]);
@@ -904,6 +926,8 @@ void report_press(int slot) {
 void report_climate(int slot, int16_t centi_celsius, uint16_t centi_percent) {
     {
         std::lock_guard<std::mutex> guard(lock);
+        live[slot].last_sample = esp_timer_get_time();
+        live[slot].failed = false;
         live[slot].have_climate = true;
         live[slot].centi_celsius = centi_celsius;
         live[slot].centi_percent = centi_percent;
@@ -911,10 +935,23 @@ void report_climate(int slot, int16_t centi_celsius, uint16_t centi_percent) {
     emit_climate(slot, centi_celsius, centi_percent);
 }
 
+void invalidate_climate(int slot) { expire_climate(slot); }
+
+void report_particles(int slot, long raw, bool corrected, long count) {
+    std::lock_guard<std::mutex> guard(lock);
+    live[slot].pm_raw = raw;
+    live[slot].pm_count = count;
+    live[slot].corrected = corrected;
+}
+
 void report_measurement(int slot, unsigned channel, int64_t value) {
     if (slot < 0 || slot >= SLOTS || channel > 2) return;
     {
         std::lock_guard<std::mutex> guard(lock);
+        if (channel == 0) {
+            live[slot].failed = value < 0;
+            if (value >= 0) live[slot].last_sample = esp_timer_get_time();
+        }
         if (live[slot].measurement[channel] == value) return;
         live[slot].measurement[channel] = value;
     }
@@ -1082,6 +1119,7 @@ void start() {
         ESP_LOGE(TAG, "New connections keep crashing: back to the previous ones");
         set_trial_boots(0);
     }
+    air_profile::load();
     bluetooth = listening = false;
     const Type ble_command = type_named("ble_command");
     for (int i = 0; i < SLOTS; ++i) {

@@ -650,3 +650,23 @@ button.catalog-tip-trigger{position:relative}
 .pin-map small{white-space:normal;overflow-wrap:anywhere;max-width:100%}
 #actionText{white-space:pre-wrap;overflow-wrap:anywhere}
 #historyDlg pre{max-height:34vh}
+
+/* Live measurements and diagnostics */
+.readings,.oled-pages,.one-wiring{display:flex;flex-wrap:wrap;gap:8px}
+.readings:empty,.device-time:empty{display:none}
+.readings>span,.one-wiring>*{background:var(--fill);border-radius:10px;padding:6px 10px;font-size:12px;font-variant-numeric:tabular-nums}
+.readings small{display:block;color:var(--mute);font-size:11px}
+.readings b{font-size:16px}
+.trend{color:var(--primary);width:144px;max-width:48%;height:30px}
+#compactCards{margin-bottom:8px}
+#compactCards[aria-pressed=true]{background:var(--primary);color:var(--on-primary)}
+#deviceGrid.compact{grid-template-columns:1fr;gap:8px}
+#deviceGrid.compact .card{padding:12px;gap:6px}
+#deviceGrid.compact :is(.trend,.device-time,.meta,.device-firmware){display:none}
+#deviceGrid.compact .readings>span{padding:2px 6px}
+#deviceGrid.compact .readings :is(small,b){font-size:12px;display:inline}
+.air-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:10px;align-items:end}
+.air-form output{grid-column:1/-1}
+.oled-preview{background:#07171d;color:#dcfcff;display:grid;place-items:center;aspect-ratio:2;width:min(224px,100%);font:500 15px monospace;border:6px solid #25353b;border-radius:8px;white-space:pre}
+.setup-steps{width:100%;height:6px;margin-bottom:16px;accent-color:var(--primary)}
+#logLevel{min-width:0;max-width:35%;color:var(--fg);background:var(--fill)}

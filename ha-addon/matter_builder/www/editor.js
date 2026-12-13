@@ -1,3 +1,36 @@
+// A draft stays in this tab. Never cache Bluetooth commands or credential fields.
+function saveDraft(editor) {
+  if (!editor.draftKey) return;
+  try {
+    const text = editor.text();
+    if (text === editor.draftBase || editor.ble || /password|passphrase|token|secret|dataset|credential|private.key|bluetooth_device|passcode|setup_code|wifi|octo_packets|\b(?:key|pin_code|ble|bluetooth|ssid)\s*:/i.test(text)) {
+      sessionStorage.removeItem(editor.draftKey);
+    } else sessionStorage.setItem(editor.draftKey, text);
+  } catch {}
+}
+function startDraft(editor, key, restore = true) {
+  editor.draftKey = 'mb.edit.' + key;
+  editor.draftBase = editor.text();
+  let draft;
+  try { draft = sessionStorage.getItem(editor.draftKey); } catch {}
+  if (!restore || !draft || draft === editor.draftBase) return;
+  const scope = editor.draftKey;
+  actionDialog(t('draftTitle'), t('draftHelp'), t('draftRestore')).then(ok => {
+    if (scope !== editor.draftKey || editor.text() !== editor.draftBase) return;
+    if (ok) {
+      editor.mode = 'yaml';
+      editor.setYaml(draft);
+      editor.render();
+    } else {
+      try { sessionStorage.removeItem(scope); } catch {}
+    }
+  });
+}
+function clearDraft(editor) {
+  try { sessionStorage.removeItem(editor.draftKey); } catch {}
+  editor.draftBase = editor.text();
+}
+
 // ---------------------------------------------------------------- configuration editor
 // One editor for a generic device's configuration, after Home Assistant's
 // automation editor: a visual mode with a card per connection (open it to
@@ -132,7 +165,7 @@ function extraLiveText(type, l) {
     case 'senseair_s8': return waiting(l.co2_ppm) ?? `${l.co2_ppm} ppm`;
     case 'pms5003': return waiting(l.pm25) ?? [`PM2.5 ${l.pm25}`, l.pm10 === undefined ? '' : `PM10 ${l.pm10}`,
       l.pm1 === undefined ? '' : `PM1 ${l.pm1}`].filter(Boolean).join(' · ') + ' µg/m³';
-    case 'sgp41': return waiting(l.voc) ?? (l.voc === 0 ? 'Learning' : `VOC ${l.voc}${l.nox === undefined ? '' : ` · NOx ${l.nox}`}`);
+    case 'sgp41': return waiting(l.voc) ?? (l.voc === 0 ? t('sensorLearn') : `VOC ${l.voc}${l.nox === undefined ? '' : ` · NOx ${l.nox}`}`);
     case 'hw_watchdog': return '';
     case 'oled': return l.on ? t('liveOn') : t('liveOff');
   }
@@ -710,6 +743,9 @@ class ConfigEditor {
     return `<details class="pin-overview" ${this.pinsOpen ? 'open' : ''} ontoggle="${this.ref}.pinsOpen = this.open">
       <summary>${t('pinMap')}</summary>
       <p class="sub">${t('pinHelp')}</p>
+      ${assignments.some(r => r.type === 'hw_watchdog' && r.pin === 2) && assignments.some(r => r.type === 'senseair_s8') ?
+        `<div class="one-wiring"><b>AirGradient ONE V9 · GPIO</b><span>S8 TX/RX · 1/0</span><span>PMS TX/RX · 21/20</span>
+         <span>I²C SDA/SCL · 7/6</span><span>LED · 10</span><span>Watchdog · 2</span></div>` : ''}
       ${this.pinMap(assignments)}
       <ul>${assignments.map(r => `<li><strong>${esc((r.name || '').trim() || this.title(r.type))}</strong> · ${esc(this.pinSummary(r))}</li>`).join('')}</ul>
     </details>`;
@@ -797,12 +833,22 @@ class ConfigEditor {
     const ref = this.ref, n = r.number2 || 0;
     const flip = bit => `${ref}.set(${r.slot}, 'number2', (${ref}.row(${r.slot}).number2 || 0) ^ ${1 << bit})`;
     const lines = DISPLAY_LINES.filter(([bit]) => n & (1 << bit));
-    return `<div class="ed-part"><h4>What it shows</h4>
-        <div class="sub">${lines.length ? `${lines.length} line${lines.length === 1 ? '' : 's'}${lines.length > 4 ? ': turns pages every 5 s' : lines.length < 3 ? ': in a bigger font' : ''}`
-          : 'Nothing chosen: CO2, PM2.5, temperature and humidity, VOC and NOx'}</div>
-        <div class="toggles">${DISPLAY_LINES.map(([bit, label]) => `<button type="button" class="${n & (1 << bit) ? 'on' : ''}" aria-pressed="${!!(n & (1 << bit))}" onclick="${flip(bit)}">${label}</button>`).join('')}</div>
-        <label class="switch"><input type="checkbox" ${n & 1 ? 'checked' : ''} onchange="${flip(0)}"><span class="sub">Upside down</span></label>
-        <label class="switch"><input type="checkbox" ${n & (1 << 10) ? 'checked' : ''} onchange="${flip(10)}"><span class="sub">Temperature in °F</span></label>
+    const selected = DISPLAY_LINES.filter(([bit]) => (lines.length ? n : 984) & (1 << bit));
+    const example = {1:'12:34',2:'13-12-2026',3:'CO₂  678 ppm',12:'0.3  342',11:'PM1  4',4:'PM2.5  8',13:'AQI  32',
+      5:'PM10  12',6:n & 1024 ? '70.2°F' : '21.2°C',7:'48%',8:'VOC 102',9:'NOx 3'};
+    const rows = [];
+    for (let i=0; i<selected.length; i++) {
+      const bit = selected[i][0];
+      const pair = (bit === 6 || bit === 8) && selected[i+1]?.[0] === bit+1;
+      rows.push(example[bit] + (pair ? '  ' + example[selected[++i][0]] : ''));
+    }
+    const pages = Array.from({length:Math.ceil(rows.length/4)}, (_,i) => rows.slice(i*4,i*4+4));
+    return `<div class="ed-part"><h4>${t('screenPreview')}</h4>
+        <div class="oled-pages">${pages.map(page => `<div class="oled-preview" style="transform:rotate(${n&1?180:0}deg);font-size:${page.length<3?19:15}px">${page.map(row => `<div>${row}</div>`).join('')}</div>`).join('')}</div>
+        <div class="sub">${t('screenHelp', pages.length)}</div>
+        <div class="toggles">${DISPLAY_LINES.map(([bit, label]) => `<button type="button" class="${n & (1 << bit) ? 'on' : ''}" aria-pressed="${!!(n & (1 << bit))}" onclick="${flip(bit)}">${labelText(label)}</button>`).join('')}</div>
+        <label class="switch"><input type="checkbox" ${n & 1 ? 'checked' : ''} onchange="${flip(0)}"><span class="sub">${t('screenFlip')}</span></label>
+        <label class="switch"><input type="checkbox" ${n & (1 << 10) ? 'checked' : ''} onchange="${flip(10)}"><span class="sub">${t('screenF')}</span></label>
       </div>`;
   }
   // Groups: connections in one group are one device in Matter (Apple Home: one
@@ -922,6 +968,8 @@ class ConfigEditor {
   liveText(r) {
     const l = this.live && this.live[r.slot];
     if (!l || l.type !== r.type || (!isBle(r.type) && l.pin !== r.pin)) return '';
+    if (l.sensor_state === 'error') return t('sensorFault');
+    if (l.sensor_state === 'learning') return t('sensorLearn');
     if (r.type === 'contact') return l.active ? t('liveClosed') : t('liveOpen');
     if (r.type === 'motion') return l.active ? t('liveMotion') : t('liveNoMotion');
     if (r.type === 'button') return l.active ? t('livePressed') : t('liveReleased');

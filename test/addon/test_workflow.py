@@ -46,19 +46,59 @@ class Updates(unittest.TestCase):
         self.info.assert_not_called()
         self.assertEqual(self.command.call_count, 2)
 
-    def test_night_continues_after_failure(self):
+    def test_night_stops_after_failure(self):
         self.command.return_value = running("1.0.9")
         with patch.object(server, "update_proxy", side_effect=[OSError(), True]) as upload:
             self.assertFalse(server.night_updates())
-            self.assertEqual(upload.call_count, 2)
+            self.assertEqual(upload.call_count, 1)
             self.assertTrue(upload.call_args.kwargs["automatic"])
-            self.assertEqual(server.job["counts"], dict(updated=1, failed=1, skipped=0))
+            self.assertEqual(server.job["counts"], dict(updated=0, failed=1, skipped=1))
 
     def test_all_failed(self):
         self.command.return_value = running("1.0.9")
         with patch.object(server, "update_proxy", return_value=False):
             self.assertFalse(server.night_updates())
-        self.assertEqual(server.job["counts"]["failed"], 2)
+        self.assertEqual(server.job["counts"]["failed"], 1)
+
+    def test_wait_for_confirmation(self):
+        image = server.FIRMWARE / "mb_generic-1.0.10.bin"
+        system = running("1.0.10")[1]
+        self.command.side_effect = [(200, ""), (200, system + "confirmed: no"), (200, system + "confirmed: yes")]
+        with patch.object(server.time, "sleep"):
+            self.assertTrue(server.wait_until_back(self.devices[0], image))
+        self.assertEqual(self.command.call_count, 3)
+
+    def test_history_expires_and_skips_stale_cache(self):
+        proxy = dict(id="office")
+        old = {"ok": True, "t": 1, "metrics": {"0.co2_ppm": 450}}
+        now = 200000
+        # A simulated day with one offline interval and one restart.
+        samples = [old] + [dict(t=now - (288-i)*300, ok=i not in (100, 101),
+                                uptime=i % 200 * 300, heap_min=30000,
+                                net=dict(kind="wifi", attached=True, rssi=-50)) for i in range(288)]
+        self.enter(patch.dict(server.health_samples, office=samples))
+        self.enter(patch.dict(server.last_status, office=({"last_seen": now}, 1)))
+        self.enter(patch.object(server.time, "time", return_value=now))
+        self.enter(patch.object(server, "load_proxies", return_value=[proxy]))
+        self.command.side_effect = [(200, '{"uptime":26400,"net":{"kind":"wifi","attached":true,"rssi":-54}}'),
+                                    (200, '{"io":{"slots":[{"index":0,"co2_ppm":700}]}}')]
+        server.health_sample(proxy)
+        health = server.health_reply(proxy, nl=True)
+        self.assertEqual(len(health["samples"]), 288)
+        self.assertEqual(health["samples"][-1]["metrics"], {"0.co2_ppm": 700})
+        self.assertEqual(health["samples"][-1]["signal"], -54)
+        self.assertIn("10 min", health["verdict"]["summary"])
+        self.assertIn("herstart", health["verdict"]["links"][0]["note"])
+        self.assertNotIn("net", health["samples"][-1])
+
+    def test_metrics(self):
+        state = dict(io=dict(slots=[dict(index=1, temperature=19, humidity=655.35),
+                                    dict(index=2, voc=22, sensor_state="error")]),
+                     beds=[dict(configured=True, index=0, mac="private", drops=2, pin="private")])
+        self.assertEqual(server.sensor_metrics(state), {"1.temperature": 19, "2.state": "error", "bed0.drops": 2})
+        self.assertNotIn("mac", server.bed_links(state)[0])
+        self.assertTrue(server.allowed("air -3 0 22 7 1 800 50"))
+        self.assertFalse(server.allowed("air 1 2 3"))
 
     def test_current_or_disabled(self):
         self.devices[0]["auto_update"] = False
@@ -115,6 +155,16 @@ class Storage(unittest.TestCase):
 
         with patch.object(server, "SPECS", folder), patch.object(server, "check_spec", validate):
             self.assertEqual([item["slug"] for item in server.list_specs()], ["lamp"])
+
+    def test_recipe_review(self):
+        self.assertEqual(storage.review_recipe(self.path, "new"), {"create_only": True})
+        storage.save_recipe(self.path, "original")
+        review = storage.review_recipe(self.path, "new")
+        self.assertIn("-original", review["diff"])
+        self.assertIn("+new", review["diff"])
+        storage.save_recipe(self.path, "another edit")
+        with self.assertRaises(FileExistsError):
+            storage.save_recipe(self.path, "new", expected=review["expected"])
 
     def test_history(self):
         for i in range(25):

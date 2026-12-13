@@ -220,16 +220,24 @@ def proxy_name(host, token):
     return " & ".join(names) if status == 200 and names else host
 
 
+def bed_links(state):
+    keys = ("index", "name", "state", "rssi", "drops", "verified", "pin_rejects", "link_s", "ack_s", "last_reason")
+    return [{k: b[k] for k in keys if k in b} for b in state.get("beds", [])
+            if isinstance(b, dict) and b.get("configured")]
+
+
 def proxy_status(proxy):
     status, system = command(proxy, "system")
     if status == 401:
         return {"ok": False, "auth": True, "error": "key no longer accepted"}
     if status != 200:
         return {"ok": False, "error": system.strip() or f"HTTP {status}"}
-    _, state = command(proxy, "json")
+    data_status, state = command(proxy, "json")
     try:
-        state = json.loads(state)
+        state = json.loads(state) if data_status == 200 else {}
     except ValueError:
+        state = {}
+    if not isinstance(state, dict):
         state = {}
     _, beds = command(proxy, "status") if "beds" in state else (0, "")
     # "running: app1 @0x320000: octo_bridge 1.0.10 (...)": the firmware may
@@ -247,7 +255,8 @@ def proxy_status(proxy):
         remember(proxy, page_version=running_version)
         prefetch_page(proxy)
     # "device": its state and the BOOT menu (open action, a press held), from newer firmware
-    return {"ok": True, "system": system, "beds": beds, "io": state.get("io"), "device": state.get("status")}
+    return {"ok": True, "system": system, "beds": beds, "io": state.get("io"), "device": state.get("status"),
+            "uptime": state.get("uptime"), "bed_links": bed_links(state), "partial": not state}
 
 
 # One missed answer over Thread is common; "offline" only after two in a row,
@@ -309,6 +318,13 @@ def checked_status(proxy):
             threading.Thread(target=keep_clock, args=(proxy,), daemon=True).start()
         if now - (proxy.get("last_seen") or 0) > 600:  # on disk now and then, not every poll
             remember(proxy, last_seen=now)
+        recent = [x for x in health_get(proxy["id"]) if x["t"] >= now - HEALTH_KEEP]
+        if recent:
+            slots = (status.get("io") or {}).get("slots", [])
+            co2 = next((s.get("index") for s in slots if "co2_ppm" in s), None)
+            if co2 is not None:
+                status["trend"] = [x.get("metrics", {}).get(f"{co2}.co2_ppm") for x in recent[-288:]]
+            status["signal"] = recent[-1].get("signal") if now - recent[-1]["t"] < 600 else None
         return status
     last_status[proxy["id"]] = (good, misses + 1)
     if good is not None and misses == 0 and not status.get("auth"):
@@ -650,7 +666,7 @@ def restarted_since(proxy, moment):
 
 
 def fetch_over_wifi(proxy, image):
-    """True when the device fetched and booted the image; False to go over Thread."""
+    """True on confirmed success, False for a Thread fallback, None if the outcome is uncertain."""
     data = image.read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     token = secrets.token_urlsafe(18)
@@ -686,8 +702,8 @@ def fetch_over_wifi(proxy, image):
         time.sleep(5)
     fetch_tokens.pop(token, None)
     if not back:
-        log("!! The device did not come back on Thread yet; boot_guard returns to the previous firmware if it cannot get online")
-        return False
+        log("!! Device did not return on Thread. Stopping before another upload.")
+        return None
     _, wifi = command(proxy, "wifi json", timeout=10)
     try:
         result = json.loads(wifi).get("last_result", "")
@@ -701,6 +717,8 @@ def fetch_over_wifi(proxy, image):
     if switched and (result.startswith("fetch ok") or runs_it):
         if "internet" in result:
             log("   fetched from GitHub: this Wi-Fi does not reach Home Assistant")
+        if not boot_confirmed(now) or f" {version} " not in running_line(now) + " ":
+            return True if wait_until_back(proxy, image) else None
         log(running_line(now))
         log("== Done")
         return True
@@ -746,7 +764,10 @@ def update_proxy(proxy, image, *, automatic=False):
     except ValueError:
         can_fetch = False
     if can_fetch:
-        if fetch_over_wifi(proxy, image):
+        fetched = fetch_over_wifi(proxy, image)
+        if fetched is None:  # it restarted but never confirmed, do not upload again
+            return False
+        if fetched:
             return True
         log("== Over Thread instead (slow, about half an hour)")
         status, text = upload_over_thread(proxy, image)
@@ -842,6 +863,10 @@ def remember_ota_over_thread(proxy):
     save_proxies(proxies)
 
 
+def boot_confirmed(system):
+    return any(line.strip() == "confirmed: yes" for line in system.splitlines())
+
+
 def wait_until_back(proxy, image=None):
     """The device on its own address again, running the new firmware: one that
     comes back on the old version did not start the new one (its boot guard
@@ -856,14 +881,16 @@ def wait_until_back(proxy, image=None):
         status, text = command(proxy, "system", timeout=10)
         if status != 200:
             continue
+        if not text.strip():
+            continue
         running = text.strip().splitlines()[0]
-        if want is None or f" {want} " in running:
+        if (want is None or f" {want} " in running + " ") and boot_confirmed(text):
             log(running)
             log("== Done")
             return True
     if running:
         log(running)
-        log(f"!! The device went back to its previous firmware: {image.name} did not start on it")
+        log("!! The expected firmware was not confirmed. Check the device before retrying.")
         return False
     log("!! The proxy did not come back yet; boot_guard returns to the previous firmware if it cannot get online")
     return False
@@ -2119,7 +2146,7 @@ SETTING_SET = re.compile(r"settings set [a-z_][a-z0-9_]{0,31} [A-Za-z0-9_.:-]{1,
 
 
 def allowed(line):
-    return line in ("io json", "json", "wifi json", "matter", "matter json", "matter open", "matter share", "matter close", "pairing", "pairing ble on",
+    return re.fullmatch(r"air(?: -?[0-9]{1,5}){7}|air", line) is not None or line in ("io json", "json", "wifi json", "matter", "matter json", "matter open", "matter share", "matter close", "pairing", "pairing ble on",
                     "pairing ble off", "reboot", "settings json", "settings build", "system json", "bledev json", "events", "provision") or line.startswith(ALLOWED_COMMANDS) \
         or SETTING_SET.fullmatch(line) is not None
 
@@ -2185,7 +2212,7 @@ def update_batch(night):
             log(f"!! {proxy['name']}: {err!r}")
             result = "failed"
         counts[result] += 1
-        if result == "failed" and not night:
+        if result == "failed":
             log("!! Stopped: the other devices keep their firmware")
             counts["skipped"] += len(devices) - index - 1
             break
@@ -2348,6 +2375,32 @@ def health_get(proxy_id):
         return list(health_samples[proxy_id])
 
 
+def sensor_metrics(state):
+    """Keep only numeric readings and fault codes. No addresses, command data or names."""
+    metrics = {}
+    keys = ("co2_ppm", "pm25", "pm25_raw", "pm1", "pm10", "pm03_count", "temperature", "humidity", "voc", "nox")
+    for slot in (state.get("io") or {}).get("slots", []):
+        if not isinstance(slot, dict) or type(slot.get("index")) is not int:
+            continue
+        index = str(slot["index"])
+        slow = slot.get("type") in ("sgp41", "sht4x", "scd4x", "pms5003", "senseair_s8") and slot.get("age_s", 0) > 90
+        if slow or slot.get("sensor_state") in ("error", "learning"):
+            metrics[index + ".state"] = "error" if slow else slot["sensor_state"]
+            continue
+        for key in keys:
+            value = slot.get(key)
+            if type(value) not in (int, float) or not -1e9 < value < 1e9:
+                continue
+            if (key == "humidity" and value > 100) or (key in ("voc", "nox") and value <= 0):
+                continue
+            metrics[index + "." + key] = value
+    for bed in bed_links(state):
+        for key in ("rssi", "drops", "pin_rejects", "last_reason"):
+            if type(bed.get(key)) is int:
+                metrics[f"bed{bed.get('index')}.{key}"] = bed[key]
+    return metrics
+
+
 def health_sample(proxy):
     """One measurement: does it answer, how fast, and what it says about its network."""
     health_get(proxy["id"])  # loaded from disk first
@@ -2357,8 +2410,26 @@ def health_sample(proxy):
     if status == 200:
         try:
             info = json.loads(text)
+            if not isinstance(info, dict):
+                raise ValueError("invalid system response")
             sample.update(ok=True, rtt=int((time.time() - started) * 1000), uptime=info.get("uptime"),
                           net=info.get("net") if isinstance(info.get("net"), dict) else None)
+            net = sample["net"] or {}
+            parent = net.get("parent")
+            signal = net.get("rssi", parent.get("rssi") if isinstance(parent, dict) else None)
+            if type(signal) is int:
+                sample["signal"] = signal
+            cached, misses = last_status.get(proxy["id"], (None, 0))
+            if cached and not misses and not cached.get("partial") and 0 <= started - cached.get("last_seen", 0) <= 30:
+                source = dict(io=cached.get("io"), beds=[dict(b, configured=True) for b in cached.get("bed_links", [])])
+            else:
+                code, payload = command(proxy, "json", timeout=20)
+                try:
+                    source = json.loads(payload) if code == 200 else None
+                except ValueError:
+                    source = None
+            if isinstance(source, dict):
+                sample["metrics"] = sensor_metrics(source)
             # Memory: free now, the lowest since it started, the largest free
             # block, what each task has left of its stack, why it last restarted
             for key in ("heap", "heap_min", "heap_block"):
@@ -2379,7 +2450,7 @@ def health_sample(proxy):
         samples = [x for x in health_samples.get(proxy["id"], []) if x["t"] > started - HEALTH_KEEP] + [sample]
         health_samples[proxy["id"]] = samples
         HEALTH.mkdir(parents=True, exist_ok=True)
-        health_file(proxy["id"]).write_text(json.dumps(samples))
+        mb_storage.atomic_write(health_file(proxy["id"]), json.dumps(samples))
     return sample
 
 
@@ -2397,14 +2468,16 @@ def health_loop():
                 print(f"health {proxy.get('name')}: {err}", flush=True)
 
 
-def health_reply(proxy):
-    samples = health_get(proxy["id"])
+def health_reply(proxy, nl=False):
+    cutoff = time.time() - HEALTH_KEEP
+    samples = [s for s in health_get(proxy["id"]) if s["t"] >= cutoff]
     others = [p for p in load_proxies() if p["id"] != proxy["id"]]
     latest = [health_get(p["id"])[-1:] for p in others]
     thread_others = [x[0] for x in latest if x and ((x[0].get("net") or {}).get("kind") == "thread" or not x[0].get("ok"))]
     others_down = bool(thread_others) and all(not x.get("ok") for x in thread_others)
-    return {"samples": [{"t": x["t"], "ok": x.get("ok"), "rtt": x.get("rtt")} for x in samples],
-            "verdict": health_verdict(samples, others_down), "every": HEALTH_EVERY}
+    keys = ("t", "ok", "rtt", "heap", "heap_min", "heap_block", "metrics", "signal", "uptime", "reset")
+    return {"samples": [{k: x[k] for k in keys if k in x} for x in samples],
+            "verdict": health_verdict(samples, others_down, nl=nl), "every": HEALTH_EVERY}
 
 
 # ---------------------------------------------------------------- links
@@ -2852,7 +2925,7 @@ BRAND_ICON = "/matter-builder-app-icoon-transparant.svg"
 PNG_ICONS = {"/favicon.ico": "favicon.png", "/apple-touch-icon.png": "apple-touch-icon.png",
              "/apple-touch-icon-precomposed.png": "apple-touch-icon.png"}
 WEB_ASSETS = {"/app.css", "/app.js", "/catalog.js", "/core.js", "/editor.js",
-              "/en.js", "/installer.js", "/nl.js", "/workflows.js"}
+              "/en.js", "/dashboard.js", "/installer.js", "/nl.js", "/workflows.js"}
 PUBLIC_PATHS = WEB_ASSETS | {"/", "/index.html", "/esptool.js", "/yaml-editor.js", BRAND_ICON, *PNG_ICONS,
                 "/api/auth", "/api/auth/login", "/api/auth/setup"}
 
@@ -3112,7 +3185,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if parts[3] == "token":
                 return self.reply({"token": proxy["token"]})
             if parts[3] == "health":
-                return self.reply(health_reply(proxy))
+                return self.reply(health_reply(proxy, self.path.partition("?")[2] == "lang=nl"))
             if parts[3] == "in_ha":  # whether Home Assistant has a Matter device at its address
                 return self.reply({"known": ha_knows_device(proxy)})
         if len(parts) == 3 and parts[:2] == ["api", "link"]:
@@ -3134,9 +3207,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             spec, error = check_spec(text)
             if error:
                 return self.reply({"error": error}, 400)
-            if data.get("check_only"):
-                return self.reply({"spec": spec})
             spec_file = SPECS / f"{spec['slug']}.yaml"
+            if data.get("check_only"):
+                result = {"spec": spec}
+                if data.get("review"):
+                    result.update(mb_storage.review_recipe(spec_file, text))
+                return self.reply(result)
             if "expected" in data and data.get("slug") != spec["slug"]:
                 return self.reply({"error": "Recipe name changed"}, 409)
             try:
@@ -3338,7 +3414,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply({"error": "unknown proxy"}, 404)
             if parts[3] == "health":  # measure now
                 health_sample(proxy)
-                return self.reply(health_reply(proxy))
+                return self.reply(health_reply(proxy, self.path.partition("?")[2] == "lang=nl"))
             if parts[3] == "auto":
                 remember(proxy, auto_update=bool(data.get("on")))
                 return self.reply({"ok": True, "auto_update": proxy.get("auto_update")})

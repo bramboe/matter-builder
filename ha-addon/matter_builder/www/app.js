@@ -83,7 +83,11 @@ function openTask({title, content, cleanup, blocked, dirty, after}, context = la
 }
 async function canLeaveTask() {
   if (pageTask.blocked?.()) return false;
-  return !pageTask.dirty?.() || await confirmAction('Discard changes?', 'Unsaved changes will be lost.', 'Discard changes');
+  if (!pageTask.dirty?.()) return true;
+  if (!await confirmAction(t('dropEdits'), t('dropHelp'), t('dropEdits'))) return false;
+  if (pageTask.content?.contains($('#dConnections'))) clearDraft(devEditor);
+  else if (!pageTask.content) clearDraft(specEditor);
+  return true;
 }
 function finishTask(restore = true) {
   const task = pageTask;
@@ -127,10 +131,12 @@ document.addEventListener('keydown', event => {
   leaveTask();
 });
 
-function actionDialog(title, message, action, initial = null, changes = []) {
+function actionDialog(title, message, action, initial = null, changes = [], diff = '') {
   const dialog = $('#actionDlg');
   if (dialog.open) return Promise.resolve(null);
   $('#actionTitle').textContent = title;
+  $('#actionDiff').hidden = !diff;
+  $('#actionDiff').textContent = diff;
   $('#actionText').textContent = message;
   $('#actionText').hidden = !message;
   const list = $('#actionChanges');
@@ -421,6 +427,7 @@ const normalCode = code => { const m = /^nec:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.
 let openId = null, dtab = 'connections', managed = null, deviceContext = null, deviceBusy = false, deviceRequest = 0;
 const devEditor = new ConfigEditor('dev');
 devEditor.onChange = () => {
+  saveDraft(devEditor);
   $('#mSave').classList.add('pri');
   if (managed?.io) showManageState();
 };
@@ -527,7 +534,7 @@ class SettingsEditor {
         : `Update ${field.title || k}`;
     });
     if (!await actionDialog(t('applyConfigTitle', this.device.name),
-      'The device may restart briefly when these settings are applied.', 'Apply to device', null, changes)) {
+      'The device may restart briefly when these settings are applied.', t('applyDevice'), null, changes)) {
       this.busy = false;
       bridgeEditor?.sync();
       return;
@@ -582,10 +589,10 @@ class SettingsEditor {
       : Object.entries(this.schema).map(([k, f]) => this.field(k, f)).join('');
     const beds = (this.beds || []).length ? `<section class="device-settings-card"><h3>${t('bedsLabel')}</h3>
       ${this.beds.map(b => `<div class="row"><span class="ico">${icon('bed')}</span><div class="label">${esc(b.name || t('bedN', b.index + 1))}
-        <div class="sub">${esc(b.state || '')}${b.rssi ? ` · ${b.rssi} dBm` : ''}</div></div></div>`).join('')}
+        <div class="sub">${bedStats(b)}</div></div></div>`).join('')}
       <div class="sub" style="margin-top:8px">${t('bedsHelp')} <a href="${esc(this.page || '#')}">${t('openPage')}</a></div></section>` : '';
     this.host.innerHTML = `${head}${beds}<section class="device-settings-card"><h3>${t('settingsLabel')}</h3>${help}${body}${this.error ? `<div class="error" role="alert">${esc(this.error)}</div>` : ''}${this.notice ? `<div class="notice">${esc(this.notice)}</div>` : ''}
-      <div class="actions"><button id="setSave" class="${this.changed() ? 'pri' : ''}" onclick="setEditor.save()" ${this.busy || bridgeEditor?.busy || !this.changed() ? 'disabled' : ''}>${this.busy ? t('saving') : 'Apply to device'}</button></div></section>`;
+      <div class="actions"><button id="setSave" class="${this.changed() ? 'pri' : ''}" onclick="setEditor.save()" ${this.busy || bridgeEditor?.busy || !this.changed() ? 'disabled' : ''}>${this.busy ? t('saving') : t('applyDevice')}</button></div></section>`;
     bridgeEditor?.syncMode(this.mode);
   }
 }
@@ -605,6 +612,8 @@ async function openDevice(id, which, recipe) {
   stopLive();
   openId = id;
   managed = null;
+  devEditor.draftKey = null;
+  $('#airProfile').replaceChildren();
   resetBridgeEditor();
   const requestId = ++deviceRequest;
   deviceBusy = true;
@@ -622,6 +631,7 @@ async function openDevice(id, which, recipe) {
   try { io = JSON.parse(await proxyCommand(id, 'io json')).io; } catch (e) {}
   if (requestId !== deviceRequest) return;
   managed = {id, io};
+  loadAirProfile(managed);
   try { await loadDeviceConfiguration(id, requestId, which, recipe); }
   catch (e) {
     if (requestId === deviceRequest) toast(e.message);
@@ -669,6 +679,7 @@ async function loadDeviceConfiguration(id, requestId, which, recipe) {
     devEditor.runner = device.rules ? index => proxyCommand(id, `rule run ${index}`).then(reply => note(reply.trim() === 'ok' ? t('ruleRan') : reply)) : null;
     devEditor.load(device.io.name, rowsFromIo(device.io), device.io.pins, device.rules ? device.rules.rules : [], device.ble);
     $('#mSave').classList.remove('pri');
+    if (!recipe) startDraft(devEditor, 'device.' + id);
     if (recipe) {
       // The whole recipe when it has its text: rules and a Bluetooth device too
       let full = null;
@@ -1050,7 +1061,7 @@ async function loadHealth(id, now) {
   if (health.id !== id) health = {id, data: null};
   drawHealth();
   try {
-    const data = now ? await api(`api/proxy/${id}/health`, {}) : await api(`api/proxy/${id}/health`);
+    const data = now ? await api(`api/proxy/${id}/health?lang=${language}`, {}) : await api(`api/proxy/${id}/health?lang=${language}`);
     if (health.id === id) { health.data = data; drawHealth(); }
   } catch (e) {}
 }
@@ -1058,14 +1069,14 @@ function drawHealth() {
   const box = $('#dNetwork'), d = health.data;
   if (!d) { setHtml(box, `<div class="sub" style="margin-top:14px">${t('checking')}</div>`); return; }
   const v = d.verdict, samples = d.samples || [];
-  const healthLabels = {ok: 'OK', warn: 'Warning', bad: 'Problem', unknown: 'Unknown'};
+  const healthLabels = {ok: 'OK', warn: t('hWarning'), bad: t('hProblem'), unknown: t('hUnknown')};
   const rows = v.links.map(l => `<div class="row hrow"><span class="hdot ${l.state}" aria-hidden="true"></span><div class="label">${esc(l.name)}
     <div class="sub">${esc(l.text)}${l.note ? ' ' + esc(l.note) : ''}</div></div><span class="chip health-status ${l.state}">${healthLabels[l.state] || healthLabels.unknown}</span></div>`).join('');
   // One bar per check over the last day: green answered, red did not
   const end = Date.now() / 1000, start = end - 86400, width = 288;
   const bars = samples.map(x => `<rect class="${x.ok ? 'ok' : 'bad'}" x="${Math.max(0, (x.t - start) / 86400 * width - 0.5).toFixed(1)}" y="${x.ok ? 8 : 0}" width="1" height="${x.ok ? 28 : 36}" rx="0.5"/>`).join('');
   const last = samples.length ? new Date(samples[samples.length - 1].t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
-  setHtml(box, `<section class="device-settings-card health-panel"><h3>Network health</h3>
+  setHtml(box, `<section class="device-settings-card health-panel"><h3>${t('networkTab')}</h3>
     <div class="health ${v.state}" role="status">${esc(v.summary)}</div>
     <p class="sub">${t('hHelp')}</p>
     <div>${rows}</div></section>
@@ -1073,6 +1084,7 @@ function drawHealth() {
     ${samples.length ? `<h3>${t('last24')}</h3>
       <svg class="hbars" viewBox="0 0 ${width} 36" preserveAspectRatio="none" role="img" aria-label="${t('last24')}">${bars}</svg>
       <div class="hscale sub"><span>${t('hAgo')}</span><span>${t('hNow')}</span></div>` : ''}
+    ${diagnosticRows(samples)}
     <div class="actions"><span class="sub">${t('hEvery', Math.round((d.every || 300) / 60), last)}</span><span class="grow"></span>
       <button onclick="loadHealth('${health.id}', true)">${t('checkNow')}</button></div></section>`);
 }
@@ -1610,9 +1622,9 @@ function configurationReview(io, rows, name, drivers, connections, bluetooth = [
 
 function reviewConfiguration(name, changes, restart) {
   const message = restart
-    ? 'The device will restart briefly. Choose Keep after it reconnects to finish applying the connection changes.'
-    : 'These changes take effect on the linked device.';
-  return actionDialog(t('applyConfigTitle', name), message, 'Apply to device', null, changes);
+    ? t('restartHelp')
+    : t('directHelp');
+  return actionDialog(t('applyConfigTitle', name), message, t('applyDevice'), null, changes);
 }
 
 // The commands that turn a device's draft into these connections and name
@@ -1712,6 +1724,7 @@ async function saveManageNow(review = false) {
   devEditor.clock = managed.rules ? managed.rules.clock : null;
   devEditor.load(managed.io.name, rowsFromIo(managed.io), managed.io.pins, managed.rules ? managed.rules.rules : [], managed.ble);
   $('#mSave').classList.remove('pri');
+  clearDraft(devEditor);
   $('#recipeNotice').hidden = true;
   showManageState();
   note(lines.length ? t('saved') : t('unchanged'));
@@ -1989,7 +2002,8 @@ function renderLogHead(error) {
 }
 function renderLog() {
   const el = $('#logText'), atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
-  el.innerHTML = logView.text.split('\n').map(line => {
+  const levels = $('#logLevel').value;
+  el.innerHTML = logView.text.split('\n').filter(line => !levels || (/^[EW] \(/.test(line) && levels.includes(line[0]))).map(line => {
     const cls = /^E \(/.test(line) ? 'e' : /^W \(/.test(line) ? 'w' : '';
     return cls ? `<span class="${cls}">${esc(line)}</span>` : esc(line);
   }).join('\n');

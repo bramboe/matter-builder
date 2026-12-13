@@ -60,6 +60,7 @@
 <!-- Devices -->
 <section id="devicesTab">
   <div id="discovered"></div>
+  <button type="button" class="text" id="compactCards" data-t="compactCards" onclick="toggleCards()" hidden></button>
   <div id="emptyState" class="empty" hidden>
     <div class="ico" style="margin:0 auto 10px;width:48px;height:48px" id="emptyIcon"></div>
     <h2 data-t="emptyTitle"></h2>
@@ -145,6 +146,7 @@
     <div class="dlg-body">
       <div id="dNetwork" hidden></div>
       <div id="dConnections">
+        <div id="airProfile"></div>
         <section id="configTarget" class="device-settings-card" hidden></section>
         <div class="sub" id="configLoading" role="status" hidden></div>
         <div id="noIo" hidden style="margin-top:14px"></div>
@@ -158,7 +160,7 @@
           <div class="error" id="mError" role="alert" hidden></div>
           <div class="notice" id="mNotice" hidden></div>
           <div class="actions end"><button class="plain" id="mSaveConfig" data-t="saveConfig"></button><button class="plain" id="mCopyBoard" data-t="copyToBoard"></button><button id="mBleTest" hidden>Test Bluetooth connection</button><span class="grow"></span><button id="mSave" data-t="saveDraft"></button>
-            <button class="pri" id="mDeploy" hidden>Apply to device</button>
+            <button class="pri" id="mDeploy" data-t="applyDevice" hidden>Apply to device</button>
             <button class="pri" id="mApply" data-t="applyRestart" hidden></button>
             <button class="pri" id="mConfirm" data-t="keep" hidden></button></div>
         </div>
@@ -196,6 +198,9 @@
 <dialog class="side" id="logDlg" aria-labelledby="logTitle">
   <div class="dlg">
     <div class="dlg-head"><div class="info"><h2 id="logTitle"></h2><div class="sub" id="logState"></div></div>
+      <select id="logLevel" aria-label="Log" onchange="renderLog()">
+        <option value="" data-t="logEverything"></option><option value="EW" data-t="logProblems"></option><option value="E" data-t="logErrors"></option>
+      </select>
       <button class="text" id="logPause"></button>
       <button class="text" id="logSave"></button>
       <button class="icon" onclick="$('#logDlg').close()" aria-label="Close" id="lClose"></button></div>
@@ -298,7 +303,7 @@
   <form method="dialog" class="dlg">
     <div class="dlg-head"><h2 id="actionTitle"></h2></div>
     <div class="dlg-body">
-      <p id="actionText"></p><ul id="actionChanges" class="review-changes" hidden></ul><label class="field" id="actionField" hidden><span>Device name</span><input id="actionValue" maxlength="32"></label>
+      <p id="actionText"></p><pre id="actionDiff" hidden></pre><ul id="actionChanges" class="review-changes" hidden></ul><label class="field" id="actionField" hidden><span>Device name</span><input id="actionValue" maxlength="32"></label>
       <div class="actions end"><button type="submit" value="cancel" autofocus data-t="cancel">Cancel</button><button class="pri" id="actionConfirm" type="submit" value="confirm"></button></div>
     </div>
   </form>
@@ -307,6 +312,7 @@
 <script src="nl.js"></script>
 <script src="en.js"></script>
 <script src="core.js"></script>
+<script src="dashboard.js"></script>
 <script src="editor.js"></script>
 <script src="catalog.js"></script>
 <script src="installer.js"></script>

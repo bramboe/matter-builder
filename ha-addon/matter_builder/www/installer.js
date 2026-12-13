@@ -617,7 +617,7 @@ function renderWizard() {
       ${wiz.linkedId && notInMatter(statuses[wiz.linkedId]) && !['applying', 'trial', 'review'].includes(a.state)
         ? `<p class="notice">${t('matterDoneStep')}</p><div class="actions" style="justify-content:flex-start"><button class="pri" onclick="const id = wiz.linkedId; completeWizard(() => openMatterWizard(id))">${t('addToMatter')}</button></div>` : ''}
       <div class="actions end">${a.state === 'trial' ? `<button class="pri" onclick="keepConfig()">${t('keep')}</button>` : `<button class="plain" onclick="completeWizard()" ${a.state === 'applying' ? 'disabled' : ''}>${t('done')}</button>`}
-        ${a.state === 'review' ? '<button class="pri" id="wReviewChanges" onclick="applyConfig()">Review changes</button>' : ''}
+        ${a.state === 'review' ? `<button class="pri" id="wReviewChanges" onclick="applyConfig()">${t('reviewNow')}</button>` : ''}
         ${wiz.linkedId && a.state !== 'trial' && a.state !== 'applying' && a.state !== 'review' ? `<button class="${['kept', 'applied'].includes(a.state) ? 'plain' : 'pri'}" onclick="const w = wiz; completeWizard(() => openDevice(w.linkedId, 'connections'))">${octo ? t('setUpBeds') : t(['kept', 'applied'].includes(a.state) ? 'openDevice' : 'setUpConnections')}</button>` : ''}</div>`;
   }
   $('#wTitle').textContent = title;
@@ -625,7 +625,7 @@ function renderWizard() {
   const active = document.activeElement;
   const held = !$('#wBody').contains(active) ? null : active.id ? '#' + CSS.escape(active.id)
     : active.getAttribute('onclick') ? `[onclick="${CSS.escape(active.getAttribute('onclick'))}"]` : null;
-  $('#wBody').innerHTML = body;
+  $('#wBody').innerHTML = (progress ? `<progress class="setup-steps" aria-label="${esc(progress)}" value="${n-first+1}" max="${flow.length-first}"></progress>` : '') + body;
   if (held && !$('#wBody').contains(document.activeElement)) $('#wBody').querySelector(held)?.focus({preventScroll: true});
   if (wiz.step === 'link' && wiz.error && wiz.focusError) { wiz.focusError = false; $('#' + wiz.errorField)?.focus(); }
   if (wiz.step === 'configure' && !wiz.octoConfig) {

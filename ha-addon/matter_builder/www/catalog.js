@@ -1047,6 +1047,8 @@ function newSpec(bluetooth = null) {
   specEditor.mount($('#specEditorHost'));
   specEditor.load(bluetooth?.name || labelText('My device'), [], SAFE_PINS, [], bluetooth?.ble);
   openSpecEditor(true);
+  if (!bluetooth) startDraft(specEditor, 'new');
+  else specEditor.draftKey = null;
   if (bluetooth) {
     $('#specTitle').textContent = t('octoAddAction');
     specEditor.bleAddCommand();
@@ -1057,7 +1059,13 @@ async function postSpec(checkOnly) {
   try {
     specEditor.checkPins();
     const text = specEditor.text();
-    const r = await api('api/specs', {text, check_only: checkOnly});
+    let r = await api('api/specs', {text, check_only: true, review: !checkOnly});
+    if (!r.error && !checkOnly) {
+      if (r.diff && !await actionDialog(t('reviewYaml'), r.spec.name, t('specSaveAction'), null, [], r.diff)) return;
+      if (specEditor.text() !== text) return;
+      const guard = r.expected ? {slug:r.spec.slug, expected:r.expected} : {create_only:true};
+      r = await api('api/specs', {text, ...guard});
+    }
     if (r.error) { specMessage(specEditor.serverError(r.error)); return; }
     specEditor.badField = null;
     specMessage(null, checkOnly ? t('specOk', r.spec) : t('specSaved'));
@@ -1065,7 +1073,11 @@ async function postSpec(checkOnly) {
       specEditor.originalYaml = text;
       const editor = $('#specEditorHost > mb-yaml-editor');
       editor?.setOriginal?.(text);
-      if (text === specEditor.text()) specDirty = false;
+      if (text === specEditor.text()) {
+        specDirty = false;
+        clearDraft(specEditor);
+        startDraft(specEditor, 'recipe.' + r.spec.slug, false);
+      }
       $('#specExampleField').hidden = true;
       invalidateSpecs();
     }
@@ -1080,8 +1092,10 @@ async function editSpec(slug) {
     specEditor.grouping = false;
     specEditor.mode = defaultEditorMode();
     specEditor.mount($('#specEditorHost'));
+    specEditor.draftKey = null;
     await specEditor.loadText(r.text);
     openSpecEditor(false, specs?.find(sp => sp.slug === slug)?.name || slug);
+    startDraft(specEditor, 'recipe.' + slug);
   } catch (e) { toast(e.message); }
 }
 async function buildSpec(slug) { await api(`api/specs/${slug}/build`, {}); refresh(); }
@@ -1093,6 +1107,7 @@ async function deleteSpec(slug) {
 }
 const specEditor = new ConfigEditor('spec');
 specEditor.onChange = () => {
+  saveDraft(specEditor);
   specDirty = true;
   $('#specTitle').textContent = specEditor.name.trim() || t('newSpec');
 };

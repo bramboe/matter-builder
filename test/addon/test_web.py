@@ -61,7 +61,10 @@ class Web(unittest.TestCase):
                 return json.load(response)
 
         request(text=RECIPE)
-        request(text=RECIPE.replace("pin: 4", "pin: 5"))
+        changed = RECIPE.replace("pin: 4", "pin: 5")
+        preview = request(text=changed, check_only=True, review=True)
+        self.assertIn("+    pin: 5", preview["diff"])
+        request(text=changed, expected=preview["expected"], slug="desk")
         history = request("/desk/history")
         old = history["versions"][0]
         self.assertIn("+    pin: 4", old["diff"])

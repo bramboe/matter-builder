@@ -55,6 +55,17 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def review_recipe(path, text):
+    with _recipe_lock:
+        try:
+            current = path.read_text()
+        except FileNotFoundError:
+            return {"create_only": True}
+        diff = difflib.unified_diff(current.splitlines(), text.splitlines(),
+                                    fromfile="current", tofile="draft", lineterm="")
+        return {"expected": digest(current), "diff": "\n".join(diff)}
+
+
 def history(path):
     with _recipe_lock:
         current = path.read_text()

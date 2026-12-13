@@ -233,6 +233,8 @@ function statusChip(s) {
   if (!s) return `<span class="chip">${t('checking')}</span>`;
   if (!s.ok && s.auth) return `<span class="chip warn">${t('keyRejected')}</span>`;
   if (!s.ok) return `<span class="chip" ${s.last_seen ? `title="${esc(date(s.last_seen))}"` : ''}>${s.last_seen ? t('offlineFor', ago(s.last_seen)) : t('offline')}</span>`;
+  if (s.stale || s.partial) return `<span class="chip warn">${t(s.stale ? 'staleData' : 'noReading')}</span>`;
+  if (/^confirmed: no/m.test(s.system)) return `<span class="chip warn">${t('bootChecking')}</span>`;
   // The BOOT button's menu, open on the device itself (seen also without a status LED)
   const d = s.device;
   if (d && (d.menu || d.hold)) {
@@ -336,6 +338,7 @@ function deviceCard(p) {
         <button class="warn" onclick="forgetProxy('${p.id}')">${t('forget')}</button></div></details>`}</div>
     ${work && !work.queued ? `<div class="cardwork"><div class="sub">${esc(work.phase.replace(/^Update .+ with /, ''))}</div>
       <div class="track${work.pct == null ? ' indef' : ''}"><i style="width:${work.pct || 0}%"></i></div></div>` : ''}
+    ${updating ? '' : telemetry(s)}
     <div class="meta">
       ${s && !s.ok && !s.auth ? `<div class="sub">${t('notReachable')}</div>` : ''}
       ${notInMatter(s) ? `<span class="chip warn">${t('notInMatter')}</span>` : ''}
@@ -365,6 +368,9 @@ new ResizeObserver(([{target}]) => {
 }).observe($('#taskbar'));
 
 function renderDevices() {
+  $('#compactCards').hidden = !state.proxies.length;
+  $('#compactCards').setAttribute('aria-pressed', String(compactCards));
+  $('#deviceGrid').classList.toggle('compact', compactCards);
   const found = state.found;
   setHtml($('#discovered'), found.map(d => `<div class="banner"><span class="ico" style="width:32px;height:32px">${appIcon(d.app)}</span>
       <div class="grow"><b style="font-weight:500">${t('discovered', esc(appTitle(d.app)), esc(d.version || ''))}</b><div class="sub mono">${esc(d.host)}</div></div>

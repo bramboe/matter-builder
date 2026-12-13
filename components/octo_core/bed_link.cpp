@@ -1,4 +1,5 @@
 #include "bed_link.h"
+#include "append_format.h"
 #include "device_status.h"
 
 #include <cinttypes>
@@ -232,15 +233,6 @@ std::string hex(const uint8_t* data, size_t len) {
         out += buf;
     }
     return out;
-}
-
-__attribute__((format(printf, 2, 3))) void appendf(std::string& out, const char* fmt, ...) {
-    char buf[256];
-    va_list args;
-    va_start(args, fmt);
-    std::vsnprintf(buf, sizeof(buf), fmt, args);
-    va_end(args);
-    out += buf;
 }
 
 // Recent connection events, readable over the network for the stability test

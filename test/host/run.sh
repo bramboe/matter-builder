@@ -21,3 +21,6 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
 ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
     -I ../../firmware/generic/main test_air_profile.cpp -o build/test_air_profile
 ./build/test_air_profile
+${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+    -I ../../components/octo_core test_bed_format.cpp -o build/test_bed_format
+./build/test_bed_format
